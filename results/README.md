@@ -1,2 +1,0 @@
-# results/
-Test Çıktılarını barındırır
