@@ -1,0 +1,30 @@
+name: one_way_aisle
+description: Alternatif tek yonlu dikey koridorlar ve dairesel ana arterler
+default_cell_capacity: 1
+allow_rack_traversal: false
+rack_horizontal_access_only: true
+station_capacities:
+  picking: 1
+  charging: 1
+one_way_rows:
+  1: east
+  9: west
+one_way_cols:
+  1: north
+  4: south
+  7: north
+  10: south
+  13: north
+  16: south
+layout:
+- '##################'
+- '#................#'
+- P.RR.RR.RR.RR.RR.#
+- '#.RR.RR.RR.RR.RR.C'
+- '#.RR.RR.RR.RR.RR.#'
+- P.RR.RR.RR.RR.RR.#
+- '#.RR.RR.RR.RR.RR.#'
+- '#.RR.RR.RR.RR.RR.C'
+- P.RR.RR.RR.RR.RR.#
+- '#................#'
+- '##################'

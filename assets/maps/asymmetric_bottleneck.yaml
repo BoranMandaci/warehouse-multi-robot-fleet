@@ -1,0 +1,23 @@
+name: asymmetric_bottleneck
+description: Tum hazirlama ve sarj istasyonlarinin dar bir kopru arkasinda toplandigi
+  yerlesim
+default_cell_capacity: 1
+allow_rack_traversal: false
+rack_horizontal_access_only: true
+station_capacities:
+  picking: 1
+  charging: 1
+one_way_rows: {}
+one_way_cols: {}
+layout:
+- '#################'
+- '#..........##...#'
+- '#.RR.RR.RR.##...P'
+- '#.RR.RR.RR.##...#'
+- '#.RR.RR.RR.##...P'
+- '#.RR.RR.RR......#'
+- '#.RR.RR.RR.##...C'
+- '#.RR.RR.RR.##...#'
+- '#.RR.RR.RR.##...C'
+- '#..........##...#'
+- '#################'

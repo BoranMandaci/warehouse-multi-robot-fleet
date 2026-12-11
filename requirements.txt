@@ -1,12 +1,19 @@
-# requirements.txt
-numpy>=1.26.0
-scipy>=1.13.0
-networkx>=3.3
-ortools>=9.10
-pymoo>=0.6.1
-fastapi>=0.111.0
-uvicorn[standard]>=0.30.0
-pyyaml>=6.0.1
-matplotlib>=3.9.0
-seaborn>=0.13.2
-pytest>=8.2.0
+# Python 3.11+ (test edilen ortam: Python 3.12.7)
+# Cekirdek sayisal hesaplama ve graf dogrulama
+numpy==2.5.5
+scipy==1.18.1
+networkx==3.7
+
+# Kesin ve cok amacli optimizasyon (Rol 3 & Rol 4)
+ortools==9.15.6755
+pymoo==0.6.2
+
+# Canli web kontrol paneli ve WebSocket akisi (Rol 5)
+fastapi==0.167.0
+uvicorn[standard]==0.56.0
+
+# Yapilandirma, gorsellestirme ve test
+PyYAML==6.0.4
+matplotlib==3.11.2
+seaborn==0.13.2
+pytest==9.2.0

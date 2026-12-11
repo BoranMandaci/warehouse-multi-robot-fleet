@@ -1,0 +1,23 @@
+name: narrow_aisle_passing_bays
+description: Tek hucre genisliginde dar koridorlar ve gecis cepleri (kilitlenme stres
+  testi)
+default_cell_capacity: 1
+allow_rack_traversal: false
+rack_horizontal_access_only: true
+station_capacities:
+  picking: 1
+  charging: 1
+one_way_rows: {}
+one_way_cols: {}
+layout:
+- '###############'
+- '#.............#'
+- P.RR.RR.RR.RR.#
+- '#.RR.RR.RR.RR.C'
+- '#.B#.B#.B#.B#.#'
+- P.RR.RR.RR.RR.#
+- '#.#B.#B.#B.#B.#'
+- '#.RR.RR.RR.RR.C'
+- P.RR.RR.RR.RR.#
+- '#.............#'
+- '###############'
