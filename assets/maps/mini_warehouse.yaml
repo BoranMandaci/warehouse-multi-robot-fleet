@@ -1,7 +1,7 @@
 name: mini_warehouse
 default_cell_capacity: 1
 station_capacities:
-  picking: 2
+  picking: 1
   charging: 1
 
 # Semboller:

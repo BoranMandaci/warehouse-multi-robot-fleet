@@ -11,7 +11,6 @@ from src.core.models import (
     SimulationState,
 )
 
-# Tip kisaltmalari
 Paths = dict[str, list[Position]]   # robot_id -> [(x1, y1), (x2, y2), ...]
 Assignments = dict[str, str]        # order_id -> robot_id
 ChargingDecisions = dict[str, str]  # robot_id -> charging_station_id
@@ -27,7 +26,14 @@ class BasePathPlanner(ABC):
         goals: dict[str, Position],
         reservations: Optional[dict[Any, Any]] = None,
     ) -> tuple[Paths, list[DecisionEvent]]:
-        """Verilen hedeflere carpisma olmadan rotalar ve karar olaylari uretir."""
+        """Verilen hedeflere carpisma olmadan rotalar ve karar olaylari uretir.
+
+        Sozlesme notu: `goals` yalnizca aktif/mesgul robotlarin hedeflerini icerir.
+        `IDLE` robotlar (`rid not in goals`, `status == RobotStatus.IDLE`) `state.robots`
+        icinde mevcuttur ve istasyon hucrelerini, tek girisli istasyon kapi hucrelerini
+        veya aktif robotlarin gecis koridorlarini tikadiklarinda planlayici tarafindan
+        kenara cekilmelidir (yield).
+        """
         raise NotImplementedError
 
 
@@ -70,3 +76,22 @@ class BaseEnergyManager(ABC):
     def compute_moo_score(self, metrics: dict[str, float]) -> float:
         """Cok amacli optimizasyon (Makespan, Gecikme, Enerji, Adillik) skorunu dondurur."""
         raise NotImplementedError
+
+    def compute_step_drain(
+        self,
+        robot: RobotState,
+        moved: bool,
+        turned: bool,
+        did_action: bool,
+        default_drain: float,
+    ) -> float:
+        """Rol 4 yuk bagimli enerji fizigini bu metodu ezerek motora baglayabilir."""
+        return default_drain
+
+    def compute_charge_delta(
+        self,
+        robot: RobotState,
+        default_rate: float,
+    ) -> float:
+        """Rol 4 CC-CV sarj egrisini bu metodu ezerek motora baglayabilir."""
+        return default_rate

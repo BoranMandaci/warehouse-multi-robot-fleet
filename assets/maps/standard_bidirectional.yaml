@@ -1,0 +1,22 @@
+name: standard_bidirectional
+description: Genis 2-hucreli cift yonlu koridorlu standart depo yerlesimi
+default_cell_capacity: 1
+allow_rack_traversal: false
+rack_horizontal_access_only: true
+station_capacities:
+  picking: 1
+  charging: 1
+one_way_rows: {}
+one_way_cols: {}
+layout:
+- '################'
+- '#..............#'
+- P..RR..RR..RR..#
+- '#..RR..RR..RR..C'
+- '#..RR..RR..RR..#'
+- P..............#
+- '#..RR..RR..RR..#'
+- '#..RR..RR..RR..C'
+- P..RR..RR..RR..#
+- '#..............#'
+- '################'

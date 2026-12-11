@@ -1,0 +1,578 @@
+[
+  {
+    "order_id": "ORD-0001",
+    "arrival_time": 3,
+    "due_time": 38,
+    "priority": 2,
+    "rack_node": [
+      8,
+      2
+    ],
+    "target_station_id": "P3",
+    "weight": 11.66
+  },
+  {
+    "order_id": "ORD-0002",
+    "arrival_time": 4,
+    "due_time": 84,
+    "priority": 1,
+    "rack_node": [
+      8,
+      2
+    ],
+    "target_station_id": "P2",
+    "weight": 13.97
+  },
+  {
+    "order_id": "ORD-0003",
+    "arrival_time": 6,
+    "due_time": 86,
+    "priority": 1,
+    "rack_node": [
+      3,
+      6
+    ],
+    "target_station_id": "P2",
+    "weight": 1.89
+  },
+  {
+    "order_id": "ORD-0004",
+    "arrival_time": 7,
+    "due_time": 87,
+    "priority": 1,
+    "rack_node": [
+      11,
+      3
+    ],
+    "target_station_id": "P2",
+    "weight": 14.59
+  },
+  {
+    "order_id": "ORD-0005",
+    "arrival_time": 8,
+    "due_time": 43,
+    "priority": 2,
+    "rack_node": [
+      7,
+      3
+    ],
+    "target_station_id": "P2",
+    "weight": 1.61
+  },
+  {
+    "order_id": "ORD-0006",
+    "arrival_time": 12,
+    "due_time": 92,
+    "priority": 1,
+    "rack_node": [
+      3,
+      4
+    ],
+    "target_station_id": "P2",
+    "weight": 3.65
+  },
+  {
+    "order_id": "ORD-0007",
+    "arrival_time": 18,
+    "due_time": 98,
+    "priority": 1,
+    "rack_node": [
+      11,
+      6
+    ],
+    "target_station_id": "P3",
+    "weight": 12.27
+  },
+  {
+    "order_id": "ORD-0008",
+    "arrival_time": 25,
+    "due_time": 105,
+    "priority": 1,
+    "rack_node": [
+      4,
+      6
+    ],
+    "target_station_id": "P3",
+    "weight": 7.42
+  },
+  {
+    "order_id": "ORD-0009",
+    "arrival_time": 41,
+    "due_time": 76,
+    "priority": 2,
+    "rack_node": [
+      12,
+      2
+    ],
+    "target_station_id": "P1",
+    "weight": 5.11
+  },
+  {
+    "order_id": "ORD-0010",
+    "arrival_time": 44,
+    "due_time": 124,
+    "priority": 1,
+    "rack_node": [
+      7,
+      6
+    ],
+    "target_station_id": "P3",
+    "weight": 3.34
+  },
+  {
+    "order_id": "ORD-0011",
+    "arrival_time": 60,
+    "due_time": 140,
+    "priority": 1,
+    "rack_node": [
+      11,
+      6
+    ],
+    "target_station_id": "P3",
+    "weight": 11.9
+  },
+  {
+    "order_id": "ORD-0012",
+    "arrival_time": 60,
+    "due_time": 140,
+    "priority": 1,
+    "rack_node": [
+      11,
+      7
+    ],
+    "target_station_id": "P2",
+    "weight": 4.81
+  },
+  {
+    "order_id": "ORD-0013",
+    "arrival_time": 62,
+    "due_time": 142,
+    "priority": 1,
+    "rack_node": [
+      11,
+      3
+    ],
+    "target_station_id": "P1",
+    "weight": 9.11
+  },
+  {
+    "order_id": "ORD-0014",
+    "arrival_time": 64,
+    "due_time": 144,
+    "priority": 1,
+    "rack_node": [
+      8,
+      8
+    ],
+    "target_station_id": "P2",
+    "weight": 9.78
+  },
+  {
+    "order_id": "ORD-0015",
+    "arrival_time": 76,
+    "due_time": 156,
+    "priority": 1,
+    "rack_node": [
+      8,
+      7
+    ],
+    "target_station_id": "P2",
+    "weight": 1.32
+  },
+  {
+    "order_id": "ORD-0016",
+    "arrival_time": 77,
+    "due_time": 157,
+    "priority": 1,
+    "rack_node": [
+      3,
+      4
+    ],
+    "target_station_id": "P1",
+    "weight": 7.81
+  },
+  {
+    "order_id": "ORD-0017",
+    "arrival_time": 79,
+    "due_time": 159,
+    "priority": 1,
+    "rack_node": [
+      11,
+      8
+    ],
+    "target_station_id": "P1",
+    "weight": 5.64
+  },
+  {
+    "order_id": "ORD-0018",
+    "arrival_time": 83,
+    "due_time": 118,
+    "priority": 2,
+    "rack_node": [
+      4,
+      7
+    ],
+    "target_station_id": "P2",
+    "weight": 2.52
+  },
+  {
+    "order_id": "ORD-0019",
+    "arrival_time": 90,
+    "due_time": 125,
+    "priority": 2,
+    "rack_node": [
+      3,
+      8
+    ],
+    "target_station_id": "P2",
+    "weight": 6.19
+  },
+  {
+    "order_id": "ORD-0020",
+    "arrival_time": 91,
+    "due_time": 171,
+    "priority": 1,
+    "rack_node": [
+      4,
+      3
+    ],
+    "target_station_id": "P3",
+    "weight": 5.07
+  },
+  {
+    "order_id": "ORD-0021",
+    "arrival_time": 94,
+    "due_time": 129,
+    "priority": 2,
+    "rack_node": [
+      4,
+      7
+    ],
+    "target_station_id": "P2",
+    "weight": 14.89
+  },
+  {
+    "order_id": "ORD-0022",
+    "arrival_time": 95,
+    "due_time": 175,
+    "priority": 1,
+    "rack_node": [
+      4,
+      4
+    ],
+    "target_station_id": "P3",
+    "weight": 8.26
+  },
+  {
+    "order_id": "ORD-0023",
+    "arrival_time": 103,
+    "due_time": 138,
+    "priority": 2,
+    "rack_node": [
+      3,
+      4
+    ],
+    "target_station_id": "P3",
+    "weight": 3.15
+  },
+  {
+    "order_id": "ORD-0024",
+    "arrival_time": 106,
+    "due_time": 186,
+    "priority": 1,
+    "rack_node": [
+      12,
+      8
+    ],
+    "target_station_id": "P3",
+    "weight": 14.61
+  },
+  {
+    "order_id": "ORD-0025",
+    "arrival_time": 118,
+    "due_time": 198,
+    "priority": 1,
+    "rack_node": [
+      11,
+      8
+    ],
+    "target_station_id": "P1",
+    "weight": 2.73
+  },
+  {
+    "order_id": "ORD-0026",
+    "arrival_time": 119,
+    "due_time": 199,
+    "priority": 1,
+    "rack_node": [
+      3,
+      7
+    ],
+    "target_station_id": "P2",
+    "weight": 10.28
+  },
+  {
+    "order_id": "ORD-0027",
+    "arrival_time": 120,
+    "due_time": 200,
+    "priority": 1,
+    "rack_node": [
+      7,
+      8
+    ],
+    "target_station_id": "P1",
+    "weight": 8.77
+  },
+  {
+    "order_id": "ORD-0028",
+    "arrival_time": 125,
+    "due_time": 205,
+    "priority": 1,
+    "rack_node": [
+      11,
+      4
+    ],
+    "target_station_id": "P3",
+    "weight": 7.54
+  },
+  {
+    "order_id": "ORD-0029",
+    "arrival_time": 126,
+    "due_time": 161,
+    "priority": 2,
+    "rack_node": [
+      4,
+      7
+    ],
+    "target_station_id": "P3",
+    "weight": 12.16
+  },
+  {
+    "order_id": "ORD-0030",
+    "arrival_time": 130,
+    "due_time": 210,
+    "priority": 1,
+    "rack_node": [
+      3,
+      7
+    ],
+    "target_station_id": "P2",
+    "weight": 6.96
+  },
+  {
+    "order_id": "ORD-0031",
+    "arrival_time": 132,
+    "due_time": 212,
+    "priority": 1,
+    "rack_node": [
+      4,
+      6
+    ],
+    "target_station_id": "P1",
+    "weight": 11.44
+  },
+  {
+    "order_id": "ORD-0032",
+    "arrival_time": 133,
+    "due_time": 168,
+    "priority": 2,
+    "rack_node": [
+      7,
+      8
+    ],
+    "target_station_id": "P2",
+    "weight": 3.05
+  },
+  {
+    "order_id": "ORD-0033",
+    "arrival_time": 134,
+    "due_time": 169,
+    "priority": 2,
+    "rack_node": [
+      12,
+      4
+    ],
+    "target_station_id": "P3",
+    "weight": 3.32
+  },
+  {
+    "order_id": "ORD-0034",
+    "arrival_time": 147,
+    "due_time": 182,
+    "priority": 2,
+    "rack_node": [
+      7,
+      8
+    ],
+    "target_station_id": "P1",
+    "weight": 4.31
+  },
+  {
+    "order_id": "ORD-0035",
+    "arrival_time": 155,
+    "due_time": 235,
+    "priority": 1,
+    "rack_node": [
+      11,
+      2
+    ],
+    "target_station_id": "P1",
+    "weight": 12.81
+  },
+  {
+    "order_id": "ORD-0036",
+    "arrival_time": 156,
+    "due_time": 236,
+    "priority": 1,
+    "rack_node": [
+      8,
+      7
+    ],
+    "target_station_id": "P2",
+    "weight": 11.91
+  },
+  {
+    "order_id": "ORD-0037",
+    "arrival_time": 156,
+    "due_time": 191,
+    "priority": 2,
+    "rack_node": [
+      11,
+      8
+    ],
+    "target_station_id": "P2",
+    "weight": 8.2
+  },
+  {
+    "order_id": "ORD-0038",
+    "arrival_time": 157,
+    "due_time": 237,
+    "priority": 1,
+    "rack_node": [
+      11,
+      2
+    ],
+    "target_station_id": "P2",
+    "weight": 4.73
+  },
+  {
+    "order_id": "ORD-0039",
+    "arrival_time": 168,
+    "due_time": 248,
+    "priority": 1,
+    "rack_node": [
+      7,
+      7
+    ],
+    "target_station_id": "P2",
+    "weight": 12.88
+  },
+  {
+    "order_id": "ORD-0040",
+    "arrival_time": 168,
+    "due_time": 248,
+    "priority": 1,
+    "rack_node": [
+      4,
+      3
+    ],
+    "target_station_id": "P3",
+    "weight": 8.46
+  },
+  {
+    "order_id": "ORD-0041",
+    "arrival_time": 174,
+    "due_time": 254,
+    "priority": 1,
+    "rack_node": [
+      8,
+      7
+    ],
+    "target_station_id": "P1",
+    "weight": 11.16
+  },
+  {
+    "order_id": "ORD-0042",
+    "arrival_time": 176,
+    "due_time": 256,
+    "priority": 1,
+    "rack_node": [
+      4,
+      2
+    ],
+    "target_station_id": "P3",
+    "weight": 9.31
+  },
+  {
+    "order_id": "ORD-0043",
+    "arrival_time": 177,
+    "due_time": 257,
+    "priority": 1,
+    "rack_node": [
+      3,
+      6
+    ],
+    "target_station_id": "P1",
+    "weight": 9.26
+  },
+  {
+    "order_id": "ORD-0044",
+    "arrival_time": 186,
+    "due_time": 266,
+    "priority": 1,
+    "rack_node": [
+      3,
+      8
+    ],
+    "target_station_id": "P3",
+    "weight": 2.68
+  },
+  {
+    "order_id": "ORD-0045",
+    "arrival_time": 194,
+    "due_time": 274,
+    "priority": 1,
+    "rack_node": [
+      11,
+      7
+    ],
+    "target_station_id": "P2",
+    "weight": 5.4
+  },
+  {
+    "order_id": "ORD-0046",
+    "arrival_time": 197,
+    "due_time": 277,
+    "priority": 1,
+    "rack_node": [
+      3,
+      7
+    ],
+    "target_station_id": "P3",
+    "weight": 8.74
+  },
+  {
+    "order_id": "ORD-0047",
+    "arrival_time": 198,
+    "due_time": 278,
+    "priority": 1,
+    "rack_node": [
+      3,
+      8
+    ],
+    "target_station_id": "P2",
+    "weight": 14.81
+  },
+  {
+    "order_id": "ORD-0048",
+    "arrival_time": 200,
+    "due_time": 280,
+    "priority": 1,
+    "rack_node": [
+      12,
+      3
+    ],
+    "target_station_id": "P2",
+    "weight": 2.71
+  }
+]
