@@ -1,0 +1,19 @@
+name: mini_warehouse
+default_cell_capacity: 1
+station_capacities:
+  picking: 2
+  charging: 1
+
+# Semboller:
+# '#' = Engel/Duvar, '.' = Koridor, 'R' = Raf,
+# 'B' = Gecis Cebi, 'P' = Hazirlama Istasyonu, 'C' = Sarj Istasyonu
+layout:
+  - "#.R.R.#"
+  - "......."
+  - "P..B..C"
+  - "......."
+  - "#.R.R.#"
+
+# Ileride tek yonlu koridor haritalari icin hazir yapi (ornek: {1: "east"})
+one_way_rows: {}
+one_way_cols: {}
