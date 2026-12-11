@@ -132,11 +132,6 @@ print(engine.build_kpi_summary())
 
 ## 09. Yol Haritası ve İlerleme Günlüğü
 
-| TARİH | YAPILAN ÇALIŞMA | MEVCUT DURUM / SORUN | SONRAKİ ADIM |
-| :--- | :--- | :--- | :--- |
-| 2026-12-11 | **Faz 0 — Sözleşme Kilidi (Rol 1):** Klasör yapısı, `models.py`, `interfaces.py`, `requirements.txt`, `warehouse.py`, `engine.py`, `mocks.py` ve duman testleri oluşturuldu. | Temel iskelet çalışıyor; detaylı topoloji, arıza, sipariş üreteci ve katı doğrulayıcı bekleniyor. | 4 standart harita, `order_generator.py`, `faults.py`, `verifier.py` geliştirilmesi. |
-| 2026-12-11 | **Rol 1 Tamamlanması ve Kapsamlı Denetim Düzeltmeleri:** 4 parametrik harita (320 kombinasyon doğrulamalı), deterministik Poisson/Burst sipariş üreteci ve veri setleri, zamanlanmış/canlı `FaultInjector`, katı `StateVerifier` (`verify_initial_state`, $O(N)$ swap, teslim/istasyon bütünlüğü), tam şarj/enerji/kinematik yaşam döngüsü, RHCR dinamik engel koruması, `ScenarioConfig` + deterministik filo yerleştirici ve sabit sürümlü `requirements.txt` tamamlandı. | Çekirdek motor ve tüm `pytest` doğrulama testleri sorunsuz geçiyor. `feat/core-engine` dalı `main`'e birleştirilmeyi ve CV yüklemelerini bekliyor. | `feat/core-engine` → `main` PR birleştirmesi; Rol 2 (MAPF), Rol 3 (Scheduling/MILP), Rol 4 (Energy/MOO) ve Rol 5 (Dashboard/Experiments) entegrasyonu. |
-
 ---
 
 ## 10. Araştırma Kaynakları ve Referanslar
