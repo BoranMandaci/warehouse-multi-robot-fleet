@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any, Mapping, Optional
+
+from src.core.interfaces import BaseEnergyManager, ChargingDecisions
+from src.core.models import (
+    DecisionEvent,
+    EventCategory,
+    Order,
+    Position,
+    RobotState,
+    RobotStatus,
+    SimulationState,
+)
+from src.energy_moo.battery_model import BatteryModel, BatteryPhysicsConfig
+from src.energy_moo.charger_manager import ChargerManager
+from src.energy_moo.moo_optimizer import MOOOptimizer, MOOWeights
+
+
+class ChargingPolicyType(str, Enum):
+    REACTIVE = "reactive"           # 1. Baz: %20 altina dusunce %100 tam sarj
+    PROACTIVE = "proactive"         # 2. Guvenli: Gorev + en yakin sarj enerjisi yetmiyorsa erken sarj
+    OPPORTUNISTIC = "opportunistic" # 3. Firsatci & Kismi: Sakin anlarda bos slotta %80 CC sinirina sarj
+
+
+@dataclass
+class ChargingPolicyConfig:
+    policy: ChargingPolicyType = ChargingPolicyType.PROACTIVE
+    reactive_low_soc: float = 20.0
+    critical_soc: float = 15.0
+    safety_margin_soc: float = 8.0
+    opportunistic_trigger_soc: float = 65.0
+    opportunistic_target_soc: float = 80.0
+    full_target_soc: float = 100.0
+    pickup_ticks: int = 1
+    dropoff_ticks: int = 1
+
+    @classmethod
+    def from_dict(cls, cfg: Optional[Mapping[str, Any]] = None) -> "ChargingPolicyConfig":
+        if not cfg:
+            return cls()
+        engine_cfg = cfg.get("engine", {})
+        energy_cfg = cfg.get("energy", cfg)
+        policy_str = str(energy_cfg.get("charging_policy", "proactive")).lower()
+        try:
+            policy = ChargingPolicyType(policy_str)
+        except ValueError:
+            policy = ChargingPolicyType.PROACTIVE
+
+        return cls(
+            policy=policy,
+            reactive_low_soc=float(energy_cfg.get("reactive_low_soc", 20.0)),
+            critical_soc=float(energy_cfg.get("critical_soc", 15.0)),
+            safety_margin_soc=float(energy_cfg.get("safety_margin_soc", 8.0)),
+            opportunistic_trigger_soc=float(energy_cfg.get("opportunistic_trigger_soc", 65.0)),
+            opportunistic_target_soc=float(energy_cfg.get("opportunistic_target_soc", 80.0)),
+            full_target_soc=float(energy_cfg.get("full_target_soc", 100.0)),
+            pickup_ticks=int(engine_cfg.get("pickup_duration_ticks", 1)),
+            dropoff_ticks=int(engine_cfg.get("dropoff_duration_ticks", 1)),
+        )
+
+
+class WarehouseEnergyManager(BaseEnergyManager):
+    """Rol 4 ana karar yoneticisi: Enerji tahmini, 3 seviyeli sarj politikasi ve MOO skoru."""
+
+    def __init__(self, config: Optional[Mapping[str, Any]] = None) -> None:
+        self.physics_cfg = BatteryPhysicsConfig.from_dict(config)
+        self.policy_cfg = ChargingPolicyConfig.from_dict(config)
+        self.battery = BatteryModel(self.physics_cfg)
+        self.chargers = ChargerManager(critical_soc_threshold=self.policy_cfg.critical_soc)
+        self.moo = MOOOptimizer(MOOWeights.from_dict(config))
+
+    @staticmethod
+    def _manhattan(a: Position, b: Position) -> int:
+        return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+    def evaluate_energy(
+        self,
+        robot: RobotState,
+        task: Order,
+        state: SimulationState,
+    ) -> float:
+        """Robotun Mevcut Konum -> Raf -> Hazirlama Istasyonu tahmini % SoC tuketimini hesaplar."""
+        station = state.stations.get(task.target_station_id)
+        dropoff_pos = station.position if station is not None else task.rack_node
+
+        d_to_rack = self._manhattan(robot.position, task.rack_node)
+        d_to_station = self._manhattan(task.rack_node, dropoff_pos)
+
+        # Izgara donuslerini yaklasik mesafenin %25'i olarak tahmin et
+        est_turns_1 = max(1, d_to_rack // 4) if state.enable_turn_penalty and d_to_rack > 0 else 0
+        est_turns_2 = max(1, d_to_station // 4) if state.enable_turn_penalty and d_to_station > 0 else 0
+
+        leg1 = self.battery.estimate_travel_drain(
+            distance_steps=d_to_rack,
+            load_weight=0.0,
+            estimated_turns=est_turns_1,
+            actions=self.policy_cfg.pickup_ticks,
+        )
+        leg2 = self.battery.estimate_travel_drain(
+            distance_steps=d_to_station,
+            load_weight=task.weight,
+            estimated_turns=est_turns_2,
+            actions=self.policy_cfg.dropoff_ticks,
+        )
+        return leg1 + leg2
+
+    def estimate_roundtrip_with_charger(
+        self,
+        robot: RobotState,
+        task: Order,
+        state: SimulationState,
+    ) -> float:
+        """Proaktif politika icin: Gorev enerjisi + teslimat istasyonundan en yakin sarja gidis enerjisi."""
+        task_drain = self.evaluate_energy(robot, task, state)
+        station = state.stations.get(task.target_station_id)
+        end_pos = station.position if station is not None else task.rack_node
+        d_to_charger = self.chargers.nearest_charger_distance(end_pos, state)
+        charger_leg = self.battery.estimate_travel_drain(distance_steps=d_to_charger, load_weight=0.0)
+        return task_drain + charger_leg + self.policy_cfg.safety_margin_soc
+
+    def can_accept_task(
+        self,
+        robot: RobotState,
+        task: Order,
+        state: SimulationState,
+    ) -> bool:
+        """Rol 3 atama katmaninin cagirabilecegi enerji yeterlilik kontrolu."""
+        if robot.status == RobotStatus.BROKEN:
+            return False
+        if self.policy_cfg.policy == ChargingPolicyType.REACTIVE:
+            return robot.battery_soc > self.policy_cfg.reactive_low_soc
+        required = self.estimate_roundtrip_with_charger(robot, task, state)
+        return robot.battery_soc >= required
+
+    def decide_charging(
+        self,
+        state: SimulationState,
+    ) -> tuple[ChargingDecisions, list[DecisionEvent]]:
+        """Secili sarj politikasina gore sarja gidecek robotlari ve hedeflerini belirler."""
+        decisions: ChargingDecisions = {}
+        events: list[DecisionEvent] = []
+        cfg = self.policy_cfg
+
+        # Bekleyen atanmamis siparis sayisi (firsatci sarj icin yogunluk gostergesi)
+        pending_orders = sum(
+            1 for o in state.orders.values() if o.assigned_robot_id is None
+        )
+        free_charger_slots = sum(
+            max(0, st.capacity - len(st.active_robots) - len(st.reservations))
+            for st in self.chargers.get_charging_stations(state)
+        )
+
+        # Kritik bataryali robotlara oncelik vermek icin bataryaya gore sirala
+        sorted_robots = sorted(state.robots.values(), key=lambda r: r.battery_soc)
+
+        for robot in sorted_robots:
+            if robot.status == RobotStatus.BROKEN:
+                continue
+
+            # Zaten sarja gidiyor veya sarjdaysa mevcut hedefi koru
+            if robot.status in (RobotStatus.MOVING_TO_CHARGE, RobotStatus.CHARGING):
+                if robot.target_charging_station_id:
+                    decisions[robot.robot_id] = robot.target_charging_station_id
+                continue
+
+            # Aktif siparisi olan robota kritik esik disinda mudahale etme (mevcut gorevi bitirsin)
+            has_active_task = (
+                robot.active_order_id is not None
+                or robot.status in (RobotStatus.MOVING_TO_PICKUP, RobotStatus.CARRYING)
+            )
+            if has_active_task and robot.battery_soc > cfg.critical_soc:
+                continue
+
+            should_charge = False
+            target_soc = cfg.full_target_soc
+            reason = ""
+
+            if robot.battery_soc <= cfg.critical_soc:
+                should_charge = True
+                target_soc = cfg.full_target_soc
+                reason = f"Kritik batarya seviyesi (%{robot.battery_soc:.1f} <= %{cfg.critical_soc:.1f}), acil sarj."
+
+            elif cfg.policy == ChargingPolicyType.REACTIVE:
+                if robot.battery_soc <= cfg.reactive_low_soc:
+                    should_charge = True
+                    target_soc = cfg.full_target_soc
+                    reason = f"Reaktif tam sarj esigi asildi (%{robot.battery_soc:.1f} <= %{cfg.reactive_low_soc:.1f})."
+
+            elif cfg.policy == ChargingPolicyType.PROACTIVE:
+                d_charger = self.chargers.nearest_charger_distance(robot.position, state)
+                min_safe = self.battery.estimate_travel_drain(d_charger) + cfg.safety_margin_soc
+                # Bosta iken minimum gorev + sarj rezervi altindaysa proaktif sarja al
+                proactive_floor = max(cfg.reactive_low_soc + cfg.safety_margin_soc, min_safe + 10.0)
+                if robot.battery_soc <= proactive_floor:
+                    should_charge = True
+                    target_soc = cfg.full_target_soc
+                    reason = (
+                        f"Proaktif guvenli sarj: mevcut SoC (%{robot.battery_soc:.1f}) "
+                        f"gorev+sarj guvenlik tabaninin (%{proactive_floor:.1f}) altinda."
+                    )
+
+            elif cfg.policy == ChargingPolicyType.OPPORTUNISTIC:
+                # 1) Standart guvenlik tabani altindaysa tam/guvenli sarj
+                if robot.battery_soc <= cfg.reactive_low_soc + cfg.safety_margin_soc:
+                    should_charge = True
+                    target_soc = cfg.opportunistic_target_soc
+                    reason = f"Dusuk batarya (%{robot.battery_soc:.1f}), hizli CC esigine (%{target_soc:.0f}) sarj."
+                # 2) Bosta, siparis kuyrugu sakin ve bos sarj slotu varsa %80 hizli bolgeye kadar firsatci sarj
+                elif (
+                    robot.status == RobotStatus.IDLE
+                    and robot.battery_soc < cfg.opportunistic_trigger_soc
+                    and free_charger_slots > 0
+                    and pending_orders <= max(1, free_charger_slots)
+                ):
+                    should_charge = True
+                    target_soc = cfg.opportunistic_target_soc
+                    reason = (
+                        f"Firsatci kismi sarj: bos istasyon mevcutken SoC %{robot.battery_soc:.1f} -> "
+                        f"%{target_soc:.0f} CC hizli sarj bolgesine tamamlaniyor."
+                    )
+
+            if not should_charge:
+                continue
+
+            selection = self.chargers.select_best_station(robot, state)
+            if selection is None:
+                continue
+
+            self.chargers.reserve_station(
+                robot=robot,
+                station_id=selection.station_id,
+                state=state,
+                eta_ticks=selection.travel_distance,
+            )
+            robot.charging_target_soc = target_soc
+            robot.target_charging_station_id = selection.station_id
+            decisions[robot.robot_id] = selection.station_id
+
+            if free_charger_slots > 0:
+                free_charger_slots -= 1
+
+            events.append(
+                DecisionEvent(
+                    tick=state.tick,
+                    category=EventCategory.CHARGING,
+                    actors=[robot.robot_id, selection.station_id],
+                    reason=f"{robot.robot_id} -> {selection.station_id} (hedef %{target_soc:.0f}): {reason}",
+                    cost_delta=selection.score,
+                    metadata={
+                        "policy": cfg.policy.value,
+                        "battery_soc": round(robot.battery_soc, 2),
+                        "target_soc": target_soc,
+                        "estimated_wait_ticks": round(selection.estimated_wait_ticks, 2),
+                    },
+                )
+            )
+
+        return decisions, events
+
+    def compute_moo_score(self, metrics: dict[str, float]) -> float:
+        """4 KPI hedefini (Makespan, Gecikme, Birim Enerji, Jain Adillik) birlestiren skoru dondurur."""
+        return self.moo.compute_weighted_score(metrics)
+
+    def compute_step_drain(
+        self,
+        robot: RobotState,
+        moved: bool,
+        turned: bool,
+        did_action: bool,
+        default_drain: float,
+    ) -> float:
+        return self.battery.compute_step_drain(robot, moved, turned, did_action, default_drain)
+
+    def compute_charge_delta(
+        self,
+        robot: RobotState,
+        default_rate: float,
+    ) -> float:
+        return self.battery.compute_charge_delta(robot, default_rate)
