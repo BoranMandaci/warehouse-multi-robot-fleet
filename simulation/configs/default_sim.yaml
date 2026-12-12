@@ -32,3 +32,22 @@ order_generator:
   max_weight: 15.0
 
 faults: []
+energy:
+  charging_policy: proactive
+  cc_cv_threshold_soc: 80.0
+  cv_taper_min_factor: 0.25
+  reactive_low_soc: 20.0
+  critical_soc: 15.0
+  safety_margin_soc: 8.0
+  opportunistic_trigger_soc: 65.0
+  opportunistic_target_soc: 80.0
+  full_target_soc: 100.0
+
+moo:
+  w_makespan: 0.30
+  w_tardiness: 0.30
+  w_energy_per_order: 0.25
+  w_fairness: 0.15
+  ref_makespan: 200.0
+  ref_tardiness: 100.0
+  ref_energy_per_order: 25.0
