@@ -240,11 +240,24 @@ def validate_warehouse_graph(
     }
 
 
-def _validate_topology_dims(name: str, num_rack_blocks: int, shelf_height: int) -> None:
+def _validate_topology_dims(
+    name: str,
+    num_rack_blocks: int,
+    shelf_height: int,
+    min_shelf_height: int = 3,
+) -> None:
     if num_rack_blocks < 1:
         raise ValueError(f"{name} icin num_rack_blocks en az 1 olmalidir, gelen: {num_rack_blocks}")
-    if shelf_height < 3:
-        raise ValueError(f"{name} icin shelf_height en az 3 olmalidir, gelen: {shelf_height}")
+    if shelf_height < min_shelf_height:
+        raise ValueError(
+            f"{name} icin shelf_height en az {min_shelf_height} olmalidir, gelen: {shelf_height}"
+        )
+
+
+def _charging_station_rows(height: int) -> list[int]:
+    if height - 4 > 3:
+        return [3, height - 4]
+    return [2, height - 3]
 
 
 def _create_walled_grid(width: int, height: int) -> list[list[str]]:
@@ -317,7 +330,7 @@ def build_standard_bidirectional_spec(
         _place_rack_column_pair(grid, 3 + b * 4, shelf_height, skip_rows={mid_row})
 
     _place_edge_stations(grid, 0, "P", [2, mid_row, height - 3])
-    _place_edge_stations(grid, width - 1, "C", [3, height - 4])
+    _place_edge_stations(grid, width - 1, "C", _charging_station_rows(height))
 
     return _base_spec(
         "standard_bidirectional",
@@ -330,7 +343,12 @@ def build_narrow_aisle_passing_bays_spec(
     num_rack_blocks: int = 4,
     shelf_height: int = 7,
 ) -> dict[str, Any]:
-    _validate_topology_dims("narrow_aisle_passing_bays", num_rack_blocks, shelf_height)
+    _validate_topology_dims(
+        "narrow_aisle_passing_bays",
+        num_rack_blocks,
+        shelf_height,
+        min_shelf_height=4,
+    )
     height = shelf_height + 4
     width = 1 + 1 + num_rack_blocks * 3 + 1
     grid = _create_walled_grid(width, height)
@@ -347,7 +365,7 @@ def build_narrow_aisle_passing_bays_spec(
         grid[bay_row_right][start_x + 1] = "B"
 
     _place_edge_stations(grid, 0, "P", [2, height // 2, height - 3])
-    _place_edge_stations(grid, width - 1, "C", [3, height - 4])
+    _place_edge_stations(grid, width - 1, "C", _charging_station_rows(height))
 
     return _base_spec(
         "narrow_aisle_passing_bays",
@@ -383,7 +401,7 @@ def build_one_way_aisle_spec(
     one_way_rows = {1: "east", height - 2: "west"}
 
     _place_edge_stations(grid, 0, "P", [2, height // 2, height - 3])
-    _place_edge_stations(grid, width - 1, "C", [3, height - 4])
+    _place_edge_stations(grid, width - 1, "C", _charging_station_rows(height))
 
     return _base_spec(
         "one_way_aisle",

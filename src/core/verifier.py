@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from typing import Optional
 import numpy as np
 
@@ -55,7 +56,11 @@ class StateVerifier:
         """Baslangic (Tick 0) durumunda konum, kapasite, batarya siniri ve istasyon tutarliligini denetler."""
         occupants_by_cell: dict[Position, list[str]] = {}
         for rid, robot in state.robots.items():
-            if robot.battery_soc < -1e-9 or robot.battery_soc > 100.0 + 1e-9:
+            if (
+                not math.isfinite(robot.battery_soc)
+                or robot.battery_soc < -1e-9
+                or robot.battery_soc > 100.0 + 1e-9
+            ):
                 raise InvariantViolationError(
                     f"Tick {state.tick}: Gecersiz baslangic batarya seviyesi -> {rid} ({robot.battery_soc})"
                 )
@@ -111,7 +116,11 @@ class StateVerifier:
             prev_pos = prev_positions.get(rid)
             moved_into_cell = prev_pos is not None and prev_pos != pos
 
-            if robot.battery_soc < -1e-9 or robot.battery_soc > 100.0 + 1e-9:
+            if (
+                not math.isfinite(robot.battery_soc)
+                or robot.battery_soc < -1e-9
+                or robot.battery_soc > 100.0 + 1e-9
+            ):
                 raise InvariantViolationError(
                     f"Tick {state.tick}: Gecersiz batarya seviyesi -> {rid} ({robot.battery_soc})"
                 )

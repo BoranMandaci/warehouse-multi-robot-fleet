@@ -131,6 +131,7 @@ class _StepIntents:
     pop_wait_path: dict[str, bool] = field(default_factory=dict)
     intended: dict[str, Position] = field(default_factory=dict)
     kinematically_held: set[str] = field(default_factory=set)
+    blocked_held: set[str] = field(default_factory=set)
 
 
 def _manhattan(a: Position, b: Position) -> int:
@@ -197,6 +198,7 @@ class SimulationEngine:
         self._external_events: list[DecisionEvent] = []
         self._active_actions: dict[str, tuple[str, int]] = {}
         self._charged_this_tick: set[str] = set()
+        self._replanned_this_tick: set[str] = set()
         self._deadlock_count: int = 0
         self._battery_depletion_count: int = 0
         self._cell_visits: dict[Position, int] = {}
@@ -471,6 +473,7 @@ class SimulationEngine:
             if (
                 robot.status == RobotStatus.BROKEN
                 or station.station_type != CellType.CHARGING_STATION
+                or station.position in self.state.blocked_cells
                 or robot.active_order_id is not None
             ):
                 continue
@@ -620,9 +623,11 @@ class SimulationEngine:
         paths, events = self.path_planner.plan_paths(
             self.state, goals, reservations=self.path_reservations
         )
+        self._replanned_this_tick = set()
         for rid, path in paths.items():
             if rid in self.state.robots:
                 self.state.robots[rid].path = path
+                self._replanned_this_tick.add(rid)
         return events
 
     def _release_robot_from_stations(self, robot_id: str) -> None:
@@ -711,6 +716,7 @@ class SimulationEngine:
             elif next_pos in self.state.blocked_cells:
                 intents.waited[rid] = True
                 intents.kinematically_held.add(rid)
+                intents.blocked_held.add(rid)
                 robot.path = [robot.position]
             elif not can_move_this_tick:
                 intents.waited[rid] = True
@@ -737,6 +743,14 @@ class SimulationEngine:
         held_positions: set[Position] = {
             self.state.robots[r].position for r in intents.kinematically_held
         }
+        blocked_held_positions: set[Position] = {
+            self.state.robots[r].position for r in intents.blocked_held
+        }
+        stationary_positions: set[Position] = {
+            self.state.robots[r].position
+            for r, is_moving in intents.wants_move.items()
+            if not is_moving
+        }
         changed = True
         while changed:
             changed = False
@@ -744,21 +758,51 @@ class SimulationEngine:
                 if not is_moving:
                     continue
                 target = intents.intended[rid]
-                if target in held_positions:
-                    intents.wants_move[rid] = False
-                    intents.intended[rid] = self.state.robots[rid].position
-                    intents.kinematically_held.add(rid)
-                    held_positions.add(self.state.robots[rid].position)
-                    intents.waited[rid] = True
-                    events.append(
-                        DecisionEvent(
-                            tick=self.state.tick,
-                            category=EventCategory.YIELDING,
-                            actors=[rid],
-                            reason=f"{rid} onundeki robot donus/yavaslama nedeniyle bekledigi icin {target} hucresine girmedi.",
-                        )
+                robot = self.state.robots[rid]
+                invalidate_cached_path = False
+                if target in blocked_held_positions:
+                    invalidate_cached_path = True
+                    reason = (
+                        f"{rid} onundeki robot dinamik engel nedeniyle durdugu icin "
+                        f"{target} hucresine girmedi ve onbellek rotasi kesildi."
                     )
-                    changed = True
+                elif target in held_positions:
+                    reason = (
+                        f"{rid} onundeki robot donus/yavaslama nedeniyle bekledigi icin "
+                        f"{target} hucresine girmedi."
+                    )
+                elif (
+                    self.state.warehouse.cell_capacities.get(target, 1) == 1
+                    and rid not in self._replanned_this_tick
+                    and target in stationary_positions
+                ):
+                    invalidate_cached_path = True
+                    reason = (
+                        f"{rid} onbellekli rotasindaki {target} hucresinde duran robot oldugu icin "
+                        f"bekledi ve onbellek rotasi kesildi."
+                    )
+                else:
+                    continue
+
+                intents.wants_move[rid] = False
+                intents.intended[rid] = robot.position
+                intents.kinematically_held.add(rid)
+                held_positions.add(robot.position)
+                stationary_positions.add(robot.position)
+                intents.waited[rid] = True
+                if invalidate_cached_path:
+                    intents.blocked_held.add(rid)
+                    blocked_held_positions.add(robot.position)
+                    robot.path = [robot.position]
+                events.append(
+                    DecisionEvent(
+                        tick=self.state.tick,
+                        category=EventCategory.YIELDING,
+                        actors=[rid],
+                        reason=reason,
+                    )
+                )
+                changed = True
         return events
 
     def _start_or_complete_action(

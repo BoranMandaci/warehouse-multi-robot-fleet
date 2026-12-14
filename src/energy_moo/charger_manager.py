@@ -44,10 +44,12 @@ class ChargerManager:
         avg_charge_ticks: float = 12.0,
     ) -> float:
         """Istasyondaki mevcut doluluk, rezervasyon ve kuyruga gore tahmini bekleme suresi."""
-        active_count = len(station.active_robots)
-        reserved_count = len(station.reservations)
-        queued_count = len(station.queue)
-        total_load = active_count + reserved_count + queued_count
+        unique_robots = (
+            set(station.active_robots)
+            | set(station.reservations.keys())
+            | set(station.queue)
+        )
+        total_load = len(unique_robots)
 
         if total_load < station.capacity:
             return 0.0
