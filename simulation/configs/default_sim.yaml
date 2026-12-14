@@ -35,6 +35,12 @@ faults: []
 
 scheduling:
   allocator: greedy
+  batch_window_ticks: 4
+  cbba:
+    bundle_size: 3
+    max_rounds: 32
+    queue_weight: 1.0
+    battery_weight: 1.0
 
 energy:
   charging_policy: proactive
