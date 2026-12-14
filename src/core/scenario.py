@@ -158,6 +158,13 @@ def build_simulation_from_yaml(
         orders={},
         stations=stations,
     )
+    if task_allocator is None:
+        with cfg_path.open(encoding="utf-8") as config_file:
+            scheduling = yaml.safe_load(config_file).get("scheduling")
+        if scheduling is not None:
+            from src.scheduling import build_allocator
+
+            task_allocator = build_allocator(scheduling)
     engine = SimulationEngine(
         state=state,
         path_planner=path_planner or MockPathPlanner(),

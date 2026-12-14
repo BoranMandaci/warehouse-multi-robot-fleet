@@ -32,6 +32,10 @@ order_generator:
   max_weight: 15.0
 
 faults: []
+
+scheduling:
+  allocator: greedy
+
 energy:
   charging_policy: proactive
   cc_cv_threshold_soc: 80.0
