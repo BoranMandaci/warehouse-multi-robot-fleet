@@ -190,7 +190,7 @@ class WarehouseEnergyManager(BaseEnergyManager):
                 or robot.status in (RobotStatus.MOVING_TO_PICKUP, RobotStatus.CARRYING)
             )
             if has_active_task:
-                continue
+                    continue
 
             should_charge = False
             target_soc = cfg.full_target_soc
