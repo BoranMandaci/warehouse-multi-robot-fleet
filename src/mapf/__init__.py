@@ -4,6 +4,10 @@ from src.mapf.common import (
     ReservationTable,
     load_mapf_yaml_section,
 )
+from src.mapf.congestion_astar import (
+    CongestionAStarConfig,
+    CongestionAwareSTAStarPlanner,
+)
 from src.mapf.independent_astar import (
     IndependentAStarConfig,
     IndependentAStarPlanner,
@@ -15,6 +19,8 @@ from src.mapf.prioritized_st_astar import (
 )
 
 __all__ = [
+    "CongestionAStarConfig",
+    "CongestionAwareSTAStarPlanner",
     "DirectedDistanceCache",
     "IndependentAStarConfig",
     "IndependentAStarPlanner",
