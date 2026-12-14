@@ -34,6 +34,11 @@ from src.mapf.prioritized_st_astar import (
     PrioritizedSTAStarPlanner,
     space_time_astar,
 )
+from src.mapf.rhcr import (
+    RHCRConfig,
+    RHCRPlanner,
+    windowed_space_time_astar,
+)
 
 __all__ = [
     "CBSConfig",
@@ -52,6 +57,8 @@ __all__ = [
     "PrioritizedSTAStarConfig",
     "PrioritizedSTAStarPlanner",
     "PriorityConfig",
+    "RHCRConfig",
+    "RHCRPlanner",
     "ReservationTable",
     "VertexConstraint",
     "ecbs_low_level_focal_search",
@@ -60,4 +67,5 @@ __all__ = [
     "solve_cbs_subset",
     "solve_ecbs_subset",
     "space_time_astar",
+    "windowed_space_time_astar",
 ]
