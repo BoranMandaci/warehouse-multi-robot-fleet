@@ -1,0 +1,152 @@
+# Rol 5: D1-D6 Zorunlu Deney Matrisi Yapilandirmasi (Sifir Sabit Deger / Zero Hardcoding)
+base_config: simulation/configs/default_sim.yaml
+output_db: results/experiments.db
+seeds: [11, 23, 41, 59, 83]
+timeseries_stride: 10
+record_events_max_per_run: 300
+
+suites:
+  D1:
+    description: "En Kisa Yol Yanilgisi: 4 depo topolojisi x 3 siparis yogunlugu x 3 MAPF planlayici"
+    horizon_ticks: 150
+    num_robots: 10
+    maps:
+      - assets/maps/standard_bidirectional.yaml
+      - assets/maps/narrow_aisle_passing_bays.yaml
+      - assets/maps/one_way_aisle.yaml
+      - assets/maps/asymmetric_bottleneck.yaml
+    order_rates: [0.15, 0.30, 0.50]
+    planners:
+      - name: independent_astar
+        enable_deadlock_recovery: false
+      - name: prioritized_st_astar
+        enable_deadlock_recovery: true
+      - name: congestion_astar
+        enable_deadlock_recovery: true
+    allocator: hungarian
+    scheduling_mode: decoupled
+    charging_policy: proactive
+
+  D2:
+    description: "Olceklenebilirlik ve Merkezi Planlama Darbogazi: 5..75 robot"
+    horizon_ticks: 60
+    map_path: assets/maps/standard_bidirectional.yaml
+    robot_counts: [5, 10, 20, 35, 50, 75]
+    order_rate_per_robot: 0.04
+    mapf_methods:
+      - label: cbs
+        planner: cbs
+        max_robots: 20
+        mapf_overrides:
+          cbs:
+            time_limit_ms: 400.0
+            max_ct_nodes: 300
+      - label: ecbs_w1.2
+        planner: ecbs
+        max_robots: 35
+        mapf_overrides:
+          ecbs:
+            suboptimality_w: 1.2
+            time_limit_ms: 400.0
+            max_ct_nodes: 300
+      - label: ecbs_w1.5
+        planner: ecbs
+        max_robots: 50
+        mapf_overrides:
+          ecbs:
+            suboptimality_w: 1.5
+            time_limit_ms: 400.0
+            max_ct_nodes: 300
+      - label: rhcr
+        planner: rhcr
+        max_robots: 75
+        mapf_overrides:
+          rhcr:
+            window_w: 8
+            replan_period_h: 4
+            sub_solver: prioritized_st_astar
+      - label: pibt
+        planner: pibt
+        max_robots: 75
+    allocator_methods:
+      - label: hungarian_vs_cbba__hungarian
+        allocator: hungarian
+        planner: pibt
+      - label: hungarian_vs_cbba__cbba
+        allocator: cbba
+        planner: pibt
+    charging_policy: proactive
+
+  D3:
+    description: "Butunlesik (Coupled) vs Hiyerarsik (Decoupled) Mimari"
+    horizon_ticks: 140
+    map_path: assets/maps/narrow_aisle_passing_bays.yaml
+    robot_counts: [5, 15]
+    order_rate_per_robot: 0.05
+    architectures:
+      - label: decoupled_hungarian_st
+        allocator: hungarian
+        scheduling_mode: decoupled
+        planner: prioritized_st_astar
+        enable_deadlock_recovery: true
+      - label: coupled_hungarian_congestion
+        allocator: hungarian
+        scheduling_mode: coupled
+        planner: congestion_astar
+        enable_deadlock_recovery: true
+      - label: decoupled_greedy_st
+        allocator: greedy
+        scheduling_mode: decoupled
+        planner: prioritized_st_astar
+        enable_deadlock_recovery: true
+    charging_policy: proactive
+
+  D4:
+    description: "Optimalite ve MILP/CP-SAT Siniri: 3-8 robot, 8-25 siparis"
+    map_path: assets/maps/standard_bidirectional.yaml
+    cases:
+      - { num_robots: 3, num_orders: 8 }
+      - { num_robots: 5, num_orders: 16 }
+      - { num_robots: 8, num_orders: 25 }
+    release_interval: 2
+    deadline_slack: 60
+    payload_kg: 3.0
+    exact_time_limit_seconds: 8.0
+    jss_iterations: 600
+    online_horizon_ticks: 180
+
+  D5:
+    description: "Enerji, CC-CV Sarj Politikalari ve Cok Amacli Optimizasyon (MOO)"
+    horizon_ticks: 220
+    map_path: assets/maps/asymmetric_bottleneck.yaml
+    num_robots: 8
+    initial_battery_soc: 55.0
+    order_profile: burst
+    order_base_rate: 0.35
+    charging_policies: [reactive, proactive, opportunistic]
+    planner: prioritized_st_astar
+    allocator: hungarian
+    enable_deadlock_recovery: true
+
+  D6:
+    description: "Ariza ve Gecikme Dayanikliligi: %10-%25 robot arizasi + koridor kapanmasi"
+    horizon_ticks: 180
+    map_path: assets/maps/standard_bidirectional.yaml
+    num_robots: 10
+    order_base_rate: 0.35
+    fault_tick: 60
+    fault_duration_ticks: 60
+    recovery_window_ticks: 20
+    fault_fractions: [0.10, 0.25]
+    modes:
+      - label: static_no_handover
+        enable_fault_preemption: false
+        enable_deadlock_recovery: false
+        use_handover: false
+      - label: dynamic_handover_deadlock
+        enable_fault_preemption: true
+        enable_deadlock_recovery: true
+        use_handover: true
+    planner: prioritized_st_astar
+    allocator: hungarian
+    charging_policy: proactive
