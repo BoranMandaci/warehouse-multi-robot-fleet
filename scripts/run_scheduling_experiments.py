@@ -108,7 +108,9 @@ def run(config_path, suite, provider=None):
         base = _build(config, None)
         for n in options_orders:
             orders = list(_orders(base.state, n, seed, options))
-            fingerprint = sha256(json.dumps([template, matrix, count, seed, n], sort_keys=True).encode()).hexdigest()
+            workload = [(o.order_id, o.arrival_time, o.due_time, o.priority, o.rack_node,
+                         o.target_station_id, o.weight) for o in orders]
+            fingerprint = sha256(json.dumps([template, matrix, count, seed, workload], sort_keys=True).encode()).hexdigest()
             common = dict(suite=suite, seed=seed, robots=count, orders=n, scenario_hash=fingerprint)
             if suite in ('smoke', 'D3', 'D4'):
                 for row in _offline(config, base.state, orders, seed):
