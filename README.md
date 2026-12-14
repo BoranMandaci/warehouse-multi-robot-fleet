@@ -28,10 +28,10 @@ Sistem **Strategy Pattern (Plug-and-Play)** mimarisiyle 5 uzmanlık rolüne ayr�
   - 7 aşamalı ayrık zamanlı kinematik motor (`SimulationEngine`), isteğe bağlı 90° dönüş cezası, yük bağımlı enerji modeli, raf/istasyon işlem süreleri ve kademeli takip kilidi (cascade hold).
   - Seed tabanlı deterministik Poisson ve Burst sipariş üreteci (`OrderGenerator`), zamanlanmış ve canlı manuel arıza/engel enjektörü (`FaultInjector`: `BREAKDOWN`, `DEGRADED`, `AISLE_BLOCKED`).
   - Katı değişmez doğrulayıcı (`StateVerifier`: düğüm/kenar-takas çarpışması, yasak/tıkalı hücre, istasyon kapasitesi, batarya tutarlılığı, raf-istasyon sipariş bütünlüğü) ve `perf_counter_ns` tabanlı gecikme ölçer (`LatencyTracker`).
-- **Rol 2 — MAPF & Kilitlenme Yönetimi (`src/mapf/`):** *(Geliştirme aşamasında)* Independent A*, Prioritized ST-A*, Congestion-Aware ST-A*, Exact CBS, ECBS, RHCR, PIBT ve Wait-For Graph deadlock kurtarma.
-- **Rol 3 — Görev Dağıtımı, JSS ve CP-SAT (`src/scheduling/`):** Greedy, toplu Hungarian ve CBBA; benzetimli tavlama ve ayrık CP-SAT referansı; arıza devri. Coupled mod, Rol 2/4 sağlayıcılarını gerektirir.
-- **Rol 4 — Enerji ve Çok Amaçlı Optimizasyon (`src/energy_moo/`):** *(Geliştirme aşamasında)* Durum/yük bağımlı pil fiziği, CC-CV şarj eğrisi, Reaktif/Proaktif/Fırsatçı şarj politikaları ve NSGA-II / $\epsilon$-Constraint Pareto analizi.
-- **Rol 5 — Canlı Arayüz ve Deney Motoru (`simulation/`):** *(Geliştirme aşamasında)* FastAPI + WebSocket canlı HTML5 Canvas paneli, arayüzsüz paralel benchmark koşucusu ve SQLite/grafik raporlaması.
+- **Rol 2 — MAPF & Kilitlenme Yönetimi (`src/mapf/`):** Independent A*, Prioritized ST-A*, Congestion-Aware ST-A*, Exact CBS, ECBS (iki seviyeli Focal Search), RHCR / WHCA*, PIBT ve Wait-For Graph deadlock/livelock kurtarma.
+- **Rol 3 — Görev Dağıtımı, JSS ve CP-SAT (`src/scheduling/`):** Greedy, toplu Hungarian ve dağıtık CBBA; benzetimli tavlama (JSS SA) ve ayrık CP-SAT kesin referansı; Bütünleşik (Coupled) / Hiyerarşik (Decoupled) modlar ve canlı arıza devri (`ContingencyHandler`).
+- **Rol 4 — Enerji ve Çok Amaçlı Optimizasyon (`src/energy_moo/`):** Durum/yük bağımlı pil fiziği, CC-CV şarj eğrisi, `ChargerManager`, Reaktif/Proaktif/Fırsatçı şarj politikaları ve NSGA-II / $\epsilon$-Constraint 2B/3B Pareto analizi.
+- **Rol 5 — Canlı Arayüz, Deney Motoru ve Raporlama (`simulation/`, `results/`, `docs/`, `references/`):** Ortak strateji fabrikası (`simulation/factory.py`), FastAPI + WebSocket + 60 FPS HTML5 Canvas canlı kontrol paneli (`simulation/run_live.py`), `multiprocessing` tabanlı D1–D6 paralel benchmark koşucusu ve SQLite kayıtçısı (`simulation/run_experiments.py`), %95 güven aralıklı istatistik/grafik/LaTeX üreteci (`scripts/analyze_results.py`) ve final analiz raporu (`docs/final_report.md`).
 
 ---
 
@@ -66,15 +66,18 @@ warehouse-multi-robot-fleet/
 │   ├── energy_moo/    # Rol 4: Pil modeli, şarj politikaları ve MOO
 │   └── tests/         # Ortak pytest doğrulama ve regresyon paketi
 ├── simulation/
-│   ├── configs/       # YAML senaryo ve algoritma yapılandırmaları (default_sim.yaml)
-│   └── dashboard/     # Rol 5: Canlı web kontrol paneli
+│   ├── configs/       # YAML senaryo, MAPF ve D1-D6 deney matrisi (default_sim.yaml, experiments.yaml)
+│   ├── dashboard/     # Rol 5: FastAPI + WebSocket sunucusu ve 60 FPS HTML5 Canvas arayüzü
+│   ├── factory.py     # Rol 5: Rol 1-4 ortak YAML strateji fabrikası
+│   ├── run_live.py    # Rol 5: Canlı web simülasyon başlatıcısı
+│   └── run_experiments.py # Rol 5: Arayüzsüz paralel D1-D6 benchmark koşucusu (SQLite)
 ├── assets/
 │   ├── maps/          # 4 parametrik depo haritası + mini_warehouse.yaml
 │   └── datasets/      # Deterministik Poisson & Burst örnek sipariş JSON veri setleri
-├── docs/              # Teknik kılavuz, diyagramlar ve final raporu
-├── results/           # Deney veritabanı, CSV ve grafikler
+├── docs/              # Mimari diyagramlar (architecture.md) ve final analiz raporu (final_report.md)
+├── results/           # Deney veritabanı (experiments.db), CSV/LaTeX tablolar ve D1-D6 grafikleri
 ├── cv/                # Ekip üyelerinin CV dosyaları
-└── references/        # Akademik kaynakça ve makale notları
+└── references/        # Akademik kaynakça (references.bib) ve literatür notları (literature_notes.md)
 ```
 
 ---
@@ -109,6 +112,15 @@ python -m src.core.warehouse
 
 # 4. Örnek Poisson ve Burst sipariş veri setlerini yeniden üretme
 python -m src.core.order_generator
+
+# 5. Canlı Web Kontrol Panelini başlatma (FastAPI + WebSocket + 60 FPS Canvas)
+python -m simulation.run_live --port 8000 --open-browser
+
+# 6. D1-D6 paralel deney matrisini koşturma ve SQLite veritabanına yazma
+python -m simulation.run_experiments --workers 6
+
+# 7. İstatistiksel analiz (%95 GA), grafikler ve CSV/LaTeX özet tabloları üretme
+python -m scripts.analyze_results --db results/experiments.db
 ```
 
 Tek YAML yapılandırmasından uçtan uca simülasyon başlatma örneği:
@@ -138,12 +150,20 @@ modülü gerekir. Dosya zaten varsa komut üzerine yazmaz.
 
 - **Çekirdek Doğrulama Paketi (`src/tests/`):** Harita topolojileri (4 standart harita güçlü bağlantılılık, tek yön kuralları, geçiş cepleri), kinematik dönüş/yavaşlama, sipariş determinizmi, arıza enjeksiyonu/kurtarma, katı değişmez doğrulayıcı, çoklu-robot throughput, pencereli planlayıcı (RHCR) engel dayanıklılığı ve YAML senaryo tekrarlanabilirliği `pytest` ile doğrulanmaktadır.
 - **Standart KPI Çıktıları (`engine.build_kpi_summary()`):** `completed_orders`, `makespan`, `throughput_per_1000`, `total_tardiness`, `mean_tardiness`, `overdue_active_orders`, `uncompleted_tardiness`, `wait_ratio`, `total_distance`, `total_load_distance`, `total_energy_wh`, `energy_per_order_wh`, `jain_fairness_index`, `jain_fairness_load_distance`, `deadlock_count`, `battery_depletion_count`, `reassigned_orders`, `latency_ms` (`p50/p95/max/mean`, atama ve rota ayrımlı).
-- **D1–D6 Deney Sonuçları:** Rol 2–5 modülleri birleştirildikçe `results/` altına işlenecektir.
+- **D1–D6 Deney Sonuçları ve Final Raporu:** 470 çoklu-tohum (5 seed) koşumu `results/experiments.db` veritabanına kaydedilmiş; %95 güven aralıklı özet tablolar ([summary_d1_d6.csv](results/summary_d1_d6.csv), [summary_tables.tex](results/summary_tables.tex)), yayın kalitesinde D1–D6 grafikleri (`results/figures/d1..d6_*.png`) ve literatür karşılaştırmalı final analiz raporu ([docs/final_report.md](docs/final_report.md)) üretilmiştir.
 - **Rol 3 kesin referansı:** CSV'deki optimum, çarpışmasız MAPF rotaları veya canlı CC-CV fiziği için değil, ayrık süre ve enerji modeli için geçerlidir. Optimum kanıtlanmamışsa optimumdan sapma alanı boştur.
 
 ---
 
 ## 09. Yol Haritası ve İlerleme Günlüğü
+
+| TARİH | YAPILAN ÇALIŞMA | MEVCUT DURUM / SORUN | SONRAKİ ADIM |
+| :--- | :--- | :--- | :--- |
+| 2026-12-12 | **Rol 1 (`feat/core-engine`):** 4 parametrik yönlü depo haritası, 7 aşamalı `SimulationEngine`, `OrderGenerator`, `FaultInjector`, `StateVerifier` ve ortak veri sözleşmeleri `main` dalına birleştirildi. | Çekirdek doğrulama ve regresyon testleri eksiksiz geçiyor. | Rol 2–4 strateji modüllerinin geliştirilmesi. |
+| 2026-12-13 | **Rol 4 (`feat/energy-moo`):** CC-CV `BatteryModel`, `ChargerManager`, Reaktif/Proaktif/Fırsatçı şarj politikaları ve NSGA-II 2B/3B Pareto motoru tamamlandı ve birleştirildi. | Enerji ve Pareto figürleri `results/figures/` altına eklendi. | Rol 3 görev atama ve Rol 2 MAPF entegrasyonu. |
+| 2026-12-14 | **Rol 3 (`feat/scheduling-milp`):** Greedy, Hungarian, CBBA, JSS Simulated Annealing, Exact CP-SAT, Coupled/Decoupled mimari köprüsü ve `ContingencyHandler` tamamlandı ve birleştirildi. | Tüm scheduling birim ve deney testleri geçiyor. | Rol 2 MAPF çözücülerin birleştirilmesi. |
+| 2026-12-14 | **Rol 2 (`feat/mapf-solvers`):** Independent A\*, Prioritized ST-A\*, Congestion-Aware ST-A\*, Exact CBS, ECBS, RHCR, PIBT ve Wait-For Graph deadlock/livelock kurtarma tamamlandı ve birleştirildi. | Sıfır çarpışma ve kilitlenme kurtarma regresyon testleri geçiyor. | Rol 5 canlı arayüz, D1–D6 paralel deney motoru ve final raporu. |
+| 2026-12-14 | **Rol 5 (`feat/simulation-dashboard`):** Ortak strateji fabrikası (`simulation/factory.py`), FastAPI + WebSocket + 60 FPS Canvas canlı kontrol paneli (`simulation/run_live.py`), paralel D1–D6 deney motoru (`simulation/run_experiments.py`), istatistik/grafik/LaTeX üreteci (`scripts/analyze_results.py`), `docs/final_report.md`, `docs/architecture.md` ve `references/references.bib` tamamlandı. | 470 koşumluk D1–D6 matrisi ve tüm `pytest` testleri geçiyor; ekip üyelerinin `cv/` PDF dosyaları bekleniyor. | Ekip CV'lerinin `cv/` altına eklenmesi ve PR'ın `main`'e birleştirilmesi. |
 
 
 
