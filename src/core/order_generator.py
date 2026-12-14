@@ -219,6 +219,7 @@ class StaticOrderReplay:
                 status=OrderStatus.PENDING,
                 assigned_robot_id=None,
                 completion_time=None,
+                reassignment_count=0,
             )
             self._by_tick.setdefault(clean.arrival_time, []).append(clean)
 

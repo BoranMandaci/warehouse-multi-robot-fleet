@@ -132,6 +132,8 @@ print(engine.build_kpi_summary())
 
 ## 09. Yol Haritası ve İlerleme Günlüğü
 
+
+
 ---
 
 ## 10. Araştırma Kaynakları ve Referanslar

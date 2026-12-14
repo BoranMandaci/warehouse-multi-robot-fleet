@@ -53,7 +53,11 @@ class BatteryModel:
         did_action: bool,
         default_drain: Optional[float] = None,
     ) -> float:
-        """Bir simulasyon adimindaki (% SoC cinsinden) batarya tuketimini hesaplar."""
+        """Bir simulasyon adimindaki (% SoC cinsinden) batarya tuketimini hesaplar.
+
+        Her adimda sabit baz elektronik tuketim (``idle_battery_drain`` / hotel load)
+        uygulanir; hareket, donus ve yukleme/bosaltma adimlari bu baz yukun uzerine eklenir.
+        """
         cfg = self.config
         drain = cfg.idle_battery_drain
         if moved:
@@ -99,12 +103,16 @@ class BatteryModel:
         estimated_turns: int = 0,
         actions: int = 0,
     ) -> float:
-        """Verilen adim sayisi ve yuk icin tahmini % SoC tuketimini dondurur."""
+        """Verilen adim sayisi ve yuk icin tahmini % SoC tuketimini dondurur.
+
+        ``compute_step_drain()`` ile birebir uyumlu olmasi icin hareket, donus ve islem
+        adimlarinin her biri baz elektronik tuketim (``idle_battery_drain``) dahil hesaplanir.
+        """
         cfg = self.config
         move_cost = distance_steps * (
             cfg.idle_battery_drain + cfg.step_battery_drain + cfg.load_energy_coeff * max(0.0, load_weight)
         )
-        turn_cost = estimated_turns * cfg.turn_battery_drain
+        turn_cost = estimated_turns * (cfg.idle_battery_drain + cfg.turn_battery_drain)
         action_cost = actions * (cfg.idle_battery_drain + cfg.action_battery_drain)
         return move_cost + turn_cost + action_cost
 

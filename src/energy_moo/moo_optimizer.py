@@ -41,7 +41,12 @@ class MOOOptimizer:
 
     @staticmethod
     def compute_jains_fairness(workloads: Sequence[float]) -> float:
-        """Jain's Fairness Index: J(x) = (sum(x_i))^2 / (n * sum(x_i^2)) in [1/n, 1.0]."""
+        """Jain's Fairness Index: J(x) = (sum(x_i))^2 / (n * sum(x_i^2)) in [1/n, 1.0].
+
+        Konvansiyon: Tum is yukleri sifirsa MOO adillik cezasi (1 - J) uretmemesi icin
+        esitlik degeri ``1.0`` dondurulur (motor KPI ozetindeki ``0.0`` bos-filo degerinden
+        bilincli olarak farklidir).
+        """
         n = len(workloads)
         if n == 0:
             return 1.0

@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Any, Mapping, Optional
+import yaml
 
 from src.core.interfaces import BaseEnergyManager, ChargingDecisions
 from src.core.models import (
     DecisionEvent,
     EventCategory,
     Order,
+    OrderStatus,
     Position,
     RobotState,
     RobotStatus,
@@ -71,6 +74,16 @@ class WarehouseEnergyManager(BaseEnergyManager):
         self.battery = BatteryModel(self.physics_cfg)
         self.chargers = ChargerManager(critical_soc_threshold=self.policy_cfg.critical_soc)
         self.moo = MOOOptimizer(MOOWeights.from_dict(config))
+
+    @classmethod
+    def from_yaml(cls, file_path: str | Path) -> "WarehouseEnergyManager":
+        """YAML yapilandirma dosyasindan (default_sim.yaml vb.) WarehouseEnergyManager olusturur."""
+        path = Path(file_path)
+        with path.open("r", encoding="utf-8") as f:
+            raw = yaml.safe_load(f)
+        if not isinstance(raw, Mapping):
+            raw = {}
+        return cls(raw)
 
     @staticmethod
     def _manhattan(a: Position, b: Position) -> int:
@@ -144,9 +157,13 @@ class WarehouseEnergyManager(BaseEnergyManager):
         events: list[DecisionEvent] = []
         cfg = self.policy_cfg
 
-        # Bekleyen atanmamis siparis sayisi (firsatci sarj icin yogunluk gostergesi)
+        # Bekleyen atanmamis ve gelis zamani gelmis siparis sayisi (firsatci sarj icin yogunluk gostergesi)
         pending_orders = sum(
-            1 for o in state.orders.values() if o.assigned_robot_id is None
+            1
+            for o in state.orders.values()
+            if o.status == OrderStatus.PENDING
+            and o.assigned_robot_id is None
+            and o.arrival_time <= state.tick
         )
         free_charger_slots = sum(
             max(0, st.capacity - len(st.active_robots) - len(st.reservations))
@@ -166,12 +183,13 @@ class WarehouseEnergyManager(BaseEnergyManager):
                     decisions[robot.robot_id] = robot.target_charging_station_id
                 continue
 
-            # Aktif siparisi olan robota kritik esik disinda mudahale etme (mevcut gorevi bitirsin)
+            # Aktif siparisi olan robota mudahale etme (motor aktif gorevde sarj kabul etmez;
+            # aksi halde hayalet istasyon rezervasyonu ve sahte sarj olayi uretilir)
             has_active_task = (
                 robot.active_order_id is not None
                 or robot.status in (RobotStatus.MOVING_TO_PICKUP, RobotStatus.CARRYING)
             )
-            if has_active_task and robot.battery_soc > cfg.critical_soc:
+            if has_active_task:
                 continue
 
             should_charge = False

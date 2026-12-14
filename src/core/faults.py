@@ -41,6 +41,12 @@ class ScheduledFault:
             raise ValueError(
                 f"DEGRADED icin speed_divisor en az 2 olmalidir: {self.speed_divisor}"
             )
+        if self.fault_type in (FaultType.BREAKDOWN, FaultType.DEGRADED) and not self.target_robot_id:
+            raise ValueError(f"{self.fault_type.value} arizasi icin target_robot_id zorunludur.")
+        if self.fault_type == FaultType.AISLE_BLOCKED and not self.target_cells:
+            raise ValueError(
+                "aisle_blocked arizasi icin en az bir target_cells koordinati zorunludur."
+            )
 
 
 @dataclass
@@ -109,6 +115,15 @@ class FaultInjector:
         if duration_ticks is not None and duration_ticks < 1:
             raise ValueError(f"duration_ticks en az 1 veya None olmalidir: {duration_ticks}")
 
+    def _compute_end_tick(
+        self, state: SimulationState, duration_ticks: Optional[int]
+    ) -> Optional[int]:
+        if duration_ticks is None:
+            return None
+        # Adim disinda (duraklatilmis durumda) tetiklenen ariza sonraki tick'te aktif olacagi icin +1 ofset eklenir
+        offset = 0 if self._in_step_call else 1
+        return state.tick + duration_ticks + offset
+
     def _recompute_blocked_cells(self, state: SimulationState) -> None:
         blocked: set[Position] = set()
         for active in self._active.values():
@@ -151,7 +166,7 @@ class FaultInjector:
         state.release_robot_from_stations(robot_id)
 
         fid = self._next_id()
-        end_tick = state.tick + duration_ticks if duration_ticks is not None else None
+        end_tick = self._compute_end_tick(state, duration_ticks)
         self._active[fid] = _ActiveFault(
             fault_id=fid,
             fault_type=FaultType.BREAKDOWN,
@@ -188,7 +203,7 @@ class FaultInjector:
         if divisor < 2:
             raise ValueError(f"DEGRADED icin speed_divisor en az 2 olmalidir: {speed_divisor}")
         fid = self._next_id()
-        end_tick = state.tick + duration_ticks if duration_ticks is not None else None
+        end_tick = self._compute_end_tick(state, duration_ticks)
         self._active[fid] = _ActiveFault(
             fault_id=fid,
             fault_type=FaultType.DEGRADED,
@@ -219,7 +234,7 @@ class FaultInjector:
         self._validate_duration(duration_ticks)
         valid_cells = {c for c in cells if c in state.warehouse.cells}
         fid = self._next_id()
-        end_tick = state.tick + duration_ticks if duration_ticks is not None else None
+        end_tick = self._compute_end_tick(state, duration_ticks)
         self._active[fid] = _ActiveFault(
             fault_id=fid,
             fault_type=FaultType.AISLE_BLOCKED,

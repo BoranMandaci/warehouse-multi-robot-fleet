@@ -158,6 +158,7 @@ class MockPathPlanner(BasePathPlanner):
                         allow_move = urgent_vacate or (
                             best_nb not in station_cells
                             and best_nb not in goal_positions
+                            and best_nb not in station_throat_cells
                         )
                         if allow_move:
                             target = best_nb
