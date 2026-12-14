@@ -1,0 +1,54 @@
+# Rol 2 (MAPF) algoritma hiperparametreleri - Sifir Sabit Deger (Zero Hardcoding)
+mapf:
+  planner: independent_astar
+
+  priority:
+    critical_soc: 20.0
+    express_due_bonus: 25.0
+    carrying_bonus: 15.0
+    wait_tick_weight: 1.5
+
+  independent_astar:
+    max_expansions: null
+    deduplicate_wait_events: true
+
+  prioritized_st_astar:
+    max_time_horizon: 120
+    max_expansions: 20000
+    allow_goal_wait_extension: true
+
+  congestion_astar:
+    alpha: 2.0
+    beta: 3.0
+    time_window: 1
+    max_time_horizon: 120
+    max_expansions: 25000
+
+  cbs:
+    max_ct_nodes: 2000
+    time_limit_ms: 2000.0
+    max_time_horizon: 120
+
+  ecbs:
+    suboptimality_w: 1.2
+    max_ct_nodes: 2000
+    time_limit_ms: 2000.0
+    max_time_horizon: 120
+
+  rhcr:
+    window_w: 10
+    replan_period_h: 5
+    sub_solver: ecbs
+    suboptimality_w: 1.2
+    time_limit_ms: 1000.0
+
+  pibt:
+    max_backtrack_depth: 64
+    priority_increment: 1.0
+
+  deadlock:
+    livelock_threshold_ticks: 6
+    local_ecbs_w: 1.3
+    local_ecbs_time_limit_ms: 300.0
+    enable_sidestep: true
+    enable_local_ecbs: true
