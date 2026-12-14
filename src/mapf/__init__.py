@@ -29,6 +29,10 @@ from src.mapf.independent_astar import (
     IndependentAStarConfig,
     IndependentAStarPlanner,
 )
+from src.mapf.pibt import (
+    PIBTConfig,
+    PIBTPlanner,
+)
 from src.mapf.prioritized_st_astar import (
     PrioritizedSTAStarConfig,
     PrioritizedSTAStarPlanner,
@@ -54,6 +58,8 @@ __all__ = [
     "ExactCBSPlanner",
     "IndependentAStarConfig",
     "IndependentAStarPlanner",
+    "PIBTConfig",
+    "PIBTPlanner",
     "PrioritizedSTAStarConfig",
     "PrioritizedSTAStarPlanner",
     "PriorityConfig",
