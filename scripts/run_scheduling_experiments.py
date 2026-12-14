@@ -113,6 +113,8 @@ def run(config_path, suite):
         template['mapf'] = yaml.safe_load(Path(options['mapf']).read_text(encoding='utf-8'))['mapf']
         template['mapf'].update(planner=matrix['planner'],
                                 enable_deadlock_recovery=matrix['deadlock_recovery'])
+        if 'deadlock' in matrix:
+            template['mapf'].setdefault('deadlock', {}).update(matrix['deadlock'])
     if suite in ('D2', 'D3', 'D6'):
         mapf = template.setdefault('mapf', {})
         mapf['planner'] = str(mapf.get('planner', 'prioritized_st_astar')).strip().lower()

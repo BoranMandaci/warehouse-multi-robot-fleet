@@ -28,6 +28,9 @@ D6:
   horizon_ticks: 260
   planner: pibt
   deadlock_recovery: true
+  deadlock:
+    # Keep sidestep recovery; local ECBS can change outcomes at its wall-clock limit.
+    enable_local_ecbs: false
   orders_per_robot: 5
   fault_tick: 60
   fault_fractions: [0.10, 0.25]
