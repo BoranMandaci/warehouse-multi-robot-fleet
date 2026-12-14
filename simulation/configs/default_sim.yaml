@@ -54,6 +54,8 @@ scheduling:
     iterations: 1000
     initial_temperature: 10.0
     cooling: 0.995
+  exact:
+    time_limit_seconds: 30.0
 
 energy:
   charging_policy: proactive
