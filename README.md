@@ -29,7 +29,7 @@ Sistem **Strategy Pattern (Plug-and-Play)** mimarisiyle 5 uzmanlık rolüne ayr�
   - Seed tabanlı deterministik Poisson ve Burst sipariş üreteci (`OrderGenerator`), zamanlanmış ve canlı manuel arıza/engel enjektörü (`FaultInjector`: `BREAKDOWN`, `DEGRADED`, `AISLE_BLOCKED`).
   - Katı değişmez doğrulayıcı (`StateVerifier`: düğüm/kenar-takas çarpışması, yasak/tıkalı hücre, istasyon kapasitesi, batarya tutarlılığı, raf-istasyon sipariş bütünlüğü) ve `perf_counter_ns` tabanlı gecikme ölçer (`LatencyTracker`).
 - **Rol 2 — MAPF & Kilitlenme Yönetimi (`src/mapf/`):** *(Geliştirme aşamasında)* Independent A*, Prioritized ST-A*, Congestion-Aware ST-A*, Exact CBS, ECBS, RHCR, PIBT ve Wait-For Graph deadlock kurtarma.
-- **Rol 3 — Görev Dağıtımı, JSS ve CP-SAT (`src/scheduling/`):** Greedy, toplu Hungarian ve CBBA; benzetimli tavlama ve ayrık CP-SAT referansı; arıza devri. Coupled mod, Rol 2/4 sağlayıcılarını gerektirir.
+- **Rol 3 — Görev Dağıtımı, JSS ve CP-SAT (`src/scheduling/`):** Greedy, toplu Hungarian ve CBBA; benzetimli tavlama ve ayrık CP-SAT referansı; arıza devri. Coupled deneyinde Rol 2'nin yoğunluk tahmini ve Rol 4'ün enerji maliyetleri birlikte kullanılır.
 - **Rol 4 — Enerji ve Çok Amaçlı Optimizasyon (`src/energy_moo/`):** *(Geliştirme aşamasında)* Durum/yük bağımlı pil fiziği, CC-CV şarj eğrisi, Reaktif/Proaktif/Fırsatçı şarj politikaları ve NSGA-II / $\epsilon$-Constraint Pareto analizi.
 - **Rol 5 — Canlı Arayüz ve Deney Motoru (`simulation/`):** *(Geliştirme aşamasında)* FastAPI + WebSocket canlı HTML5 Canvas paneli, arayüzsüz paralel benchmark koşucusu ve SQLite/grafik raporlaması.
 
@@ -128,9 +128,11 @@ Küçük, eşleştirilmiş optimizasyon deneyini çalıştırmak için:
 python -m scripts.run_scheduling_experiments --config simulation/configs/role3_experiments.yaml --suite smoke --output results/role3_smoke.csv
 ```
 
-`D2` ve `D4` matrisleri aynı komutu kullanır. `D3` ve `D6` için
-`--providers` ile `create_strategies(config)` işlevini sağlayan entegrasyon
-modülü gerekir. Dosya zaten varsa komut üzerine yazmaz.
+`D2`, `D3`, `D4` ve `D6` için `--suite` değerini değiştirin ve ayrı bir
+çıktı yolu verin. D2 ve D6, PIBT; D3 ise Congestion-Aware Space-Time A*
+kullanır. Canlı deneyler Rol 4 enerji yöneticisini kullanır. D4, aynı
+ayrık modelde benzetimli tavlama ile CP-SAT'ı karşılaştırır; canlı MAPF
+maliyetleri için optimum farkı hesaplanmaz. Komut mevcut dosyanın üzerine yazmaz.
 
 ---
 
@@ -145,8 +147,9 @@ modülü gerekir. Dosya zaten varsa komut üzerine yazmaz.
 
 ## 09. Yol Haritası ve İlerleme Günlüğü
 
-
-
+| DATE | WORK DONE | CURRENT STATUS / ISSUES | NEXT STEP |
+| --- | --- | --- | --- |
+| 2026-12-14 | Rol 3 görev dağıtımı, JSS/CP-SAT ve arıza devri (#13); Rol 2 MAPF (#14) | Her iki PR `main` dalına birleştirildi. | Bütünleşik Rol 3 deneylerini Rol 5 raporuna aktar. |
 ---
 
 ## 10. Araştırma Kaynakları ve Referanslar
