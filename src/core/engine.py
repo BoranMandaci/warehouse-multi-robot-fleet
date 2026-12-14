@@ -513,7 +513,15 @@ class SimulationEngine:
 
         state = self.state
         events = []
-        costs = AssignmentCosts(state, self.allocation_cost_fn)
+        from src.scheduling.architecture_modes import CoupledAllocator
+
+        admission = self.allocation_cost_fn
+        if isinstance(self.task_allocator, CoupledAllocator):
+            def admission(robot, order, state):
+                if self.allocation_cost_fn is not None and self.allocation_cost_fn(robot, order, state) == float("inf"):
+                    return float("inf")
+                return self.task_allocator.pair_cost(robot, order, state, {order.order_id: robot.robot_id})
+        costs = AssignmentCosts(state, admission)
 
         def reclaim(robot, order):
             order.status = OrderStatus.PENDING

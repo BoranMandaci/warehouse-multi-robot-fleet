@@ -33,3 +33,16 @@ def test_energy_quote_rejects_unreachable_charger():
     assert not manager.quote_assignment(state, robot, order, 1).can_accept
     state.warehouse.adjacency[state.stations['P'].position][charger] = 1
     assert manager.quote_assignment(state, robot, order, 1).can_accept
+
+
+def test_feedback_drops_pair_with_insufficient_energy_even_without_replacement():
+    from src.scheduling.architecture_modes import CoupledAllocator, EnergyQuote
+
+    class Estimator:
+        def estimate_ticks(self, state, robot, order, tentative):
+            return 20 if tentative else 1
+
+    state = _state('A', 'x')
+    allocator = CoupledAllocator(GreedyAllocator(), Estimator(), lambda *args: EnergyQuote(1, 0, args[-1] < 10),
+                                 congestion_threshold_ticks=4, min_improvement=1, energy_weight=1, queue_weight=1)
+    assert allocator.allocate(state, list(state.orders.values())) == ({}, [])
