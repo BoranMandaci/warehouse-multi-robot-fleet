@@ -18,6 +18,13 @@ from src.mapf.congestion_astar import (
     CongestionAStarConfig,
     CongestionAwareSTAStarPlanner,
 )
+from src.mapf.ecbs import (
+    ECBSConfig,
+    ECBSPlanner,
+    ECBSSolveStats,
+    ecbs_low_level_focal_search,
+    solve_ecbs_subset,
+)
 from src.mapf.independent_astar import (
     IndependentAStarConfig,
     IndependentAStarPlanner,
@@ -35,6 +42,9 @@ __all__ = [
     "CongestionAStarConfig",
     "CongestionAwareSTAStarPlanner",
     "DirectedDistanceCache",
+    "ECBSConfig",
+    "ECBSPlanner",
+    "ECBSSolveStats",
     "EdgeConstraint",
     "ExactCBSPlanner",
     "IndependentAStarConfig",
@@ -44,8 +54,10 @@ __all__ = [
     "PriorityConfig",
     "ReservationTable",
     "VertexConstraint",
+    "ecbs_low_level_focal_search",
     "find_all_conflicts",
     "load_mapf_yaml_section",
     "solve_cbs_subset",
+    "solve_ecbs_subset",
     "space_time_astar",
 ]
