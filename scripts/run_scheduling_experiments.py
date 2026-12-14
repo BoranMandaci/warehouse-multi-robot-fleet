@@ -81,7 +81,7 @@ def _online(engine, orders, config, fault_tick=None, recovery_window=None):
     latency = kpis['latency_ms']
     row = dict(method=config['scheduling']['allocator'], architecture=config['scheduling']['mode'],
                planner=config['mapf']['planner'], deadlock_recovery=config['mapf']['enable_deadlock_recovery'],
-               energy_policy=config['energy']['charging_policy'], horizon_ticks=config['scenario']['horizon_ticks'],
+               energy_policy=engine.energy_manager.policy_cfg.policy.value, horizon_ticks=config['scenario']['horizon_ticks'],
                status='COMPLETED_RUN', completed_orders=kpis['completed_orders'], makespan=kpis['makespan'],
                total_tardiness=kpis['total_tardiness'], total_energy_wh=kpis['total_energy_wh'],
                reassigned_orders=kpis['reassigned_orders'], allocation_latency_ms=latency['allocation']['p95_ms'],
@@ -113,21 +113,30 @@ def run(config_path, suite):
         template['mapf'] = yaml.safe_load(Path(options['mapf']).read_text(encoding='utf-8'))['mapf']
         template['mapf'].update(planner=matrix['planner'],
                                 enable_deadlock_recovery=matrix['deadlock_recovery'])
+    if suite in ('D2', 'D3', 'D6'):
+        mapf = template.setdefault('mapf', {})
+        mapf['planner'] = str(mapf.get('planner', 'prioritized_st_astar')).strip().lower()
+        mapf['enable_deadlock_recovery'] = bool(mapf.get('enable_deadlock_recovery', False))
     if 'exact_time_limit_seconds' in matrix:
         template['scheduling']['exact']['time_limit_seconds'] = matrix['exact_time_limit_seconds']
     for count, seed in product(matrix['robots'], matrix.get('seeds', options['seeds'])):
         options_orders = matrix.get('orders') or [matrix['orders_per_robot'] * count]
         config = deepcopy(template)
-        config['scenario'].update(num_robots=count, seed=seed, map_path=str(map_path))
+        config['scenario'].update(num_robots=count, seed=seed)
+        effective = deepcopy(config)
+        if suite == 'D6':
+            effective.pop('faults', None)
+            effective['engine'].pop('enable_fault_preemption', None)
+        config['scenario']['map_path'] = str(map_path)
         base = _build(config)
         for n in options_orders:
             orders = list(_orders(base.state, n, seed, options | matrix))
             workload = [(o.order_id, o.arrival_time, o.due_time, o.priority, o.rack_node,
                          o.target_station_id, o.weight) for o in orders]
-            case = [template, map_digest, count, seed, workload]
+            case = [effective, map_digest, workload]
             fingerprint = sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()
             common = dict(suite=suite, seed=seed, robots=count, orders=n, scenario_hash=fingerprint)
-            if suite in ('D2', 'D3', 'D6') and orders[-1].arrival_time > scenario['horizon_ticks']:
+            if suite in ('D2', 'D3', 'D6') and orders and orders[-1].arrival_time > scenario['horizon_ticks']:
                 raise ValueError(f'{suite} horizon does not include all {n} order arrivals')
             if suite in ('smoke', 'D3', 'D4'):
                 for row in _offline(config, base.state, orders, seed):
