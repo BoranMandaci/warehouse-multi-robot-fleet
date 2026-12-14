@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+from src.core.interfaces import AssignmentTravelEstimate
 from src.core.models import (
     CellType,
     Order,
@@ -161,23 +162,28 @@ class CongestionAwareSTAStarPlanner(PrioritizedSTAStarPlanner):
         order: Order,
         tentative: Mapping[str, str],
     ) -> float:
-        """Rol 3 CoupledAllocator (CongestionEstimator) icin yogunluk duyarli sure tahmini.
+        """Return the penalty-weighted cost used to rank assignments."""
+        return self.estimate_assignment(state, robot, order, tentative).routing_cost
 
-        Mevcut aktif robotlarin rotalarini ve `tentative` icindeki diger aday atamalari
-        zaman-uzay rezervasyon tablosuna yerlestirerek, `robot` -> `rack` -> `station`
-        yolunun yogunluk ve cakisma dahil tahmini tick maliyetini dondurur.
-        """
+    def estimate_assignment(
+        self,
+        state: SimulationState,
+        robot: RobotState,
+        order: Order,
+        tentative: Mapping[str, str],
+    ) -> AssignmentTravelEstimate:
+        """Price both route legs, and count actual transitions separately."""
         obstacles = get_hard_obstacles(state)
         station = state.stations.get(order.target_station_id)
         if station is None or station.station_type != CellType.PICKING_STATION:
-            return math.inf
+            return AssignmentTravelEstimate(math.inf, math.inf)
 
         d1 = self._distance_cache.distance(state, robot.position, order.rack_node, obstacles)
         if not math.isfinite(d1):
-            return math.inf
+            return AssignmentTravelEstimate(math.inf, math.inf)
         d2 = self._distance_cache.distance(state, order.rack_node, station.position, obstacles)
         if not math.isfinite(d2):
-            return math.inf
+            return AssignmentTravelEstimate(math.inf, math.inf)
 
         # Hafif rezervasyon tablosu: sabit robotlar + aktif rotalar + diger tentative atamalar
         res_table = ReservationTable(
@@ -258,7 +264,7 @@ class CongestionAwareSTAStarPlanner(PrioritizedSTAStarPlanner):
                 if raw_p1
                 else d1
             )
-            t_after_leg1 = int(d1)
+            t_after_leg1 = len(raw_p1) - 1 if raw_p1 else math.ceil(d1)
 
         # 2. Etap: order.rack_node -> station.position (t_after_leg1 zaman kaymasiyla yogunluk cezasi)
         raw_p2 = shortest_path_astar(
@@ -269,8 +275,8 @@ class CongestionAwareSTAStarPlanner(PrioritizedSTAStarPlanner):
             distance_cache=self._distance_cache,
         )
         if raw_p2 is None:
-            return math.inf
+            return AssignmentTravelEstimate(math.inf, math.inf)
         leg2_cost = self._score_path_with_congestion(
             state, robot.robot_id, raw_p2, res_table, start_t=t_after_leg1
         )
-        return float(leg1_cost + leg2_cost)
+        return AssignmentTravelEstimate(leg1_cost + leg2_cost, t_after_leg1 + len(raw_p2) - 1)

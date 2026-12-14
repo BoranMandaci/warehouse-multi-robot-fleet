@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-from src.core.interfaces import BasePathPlanner, Paths
+from src.core.interfaces import AssignmentTravelEstimate, BasePathPlanner, Paths
 from src.core.models import (
     CellType,
     DecisionEvent,
@@ -617,6 +617,15 @@ class DeadlockGuardedPlanner(BasePathPlanner):
         if callable(inner_est):
             return float(inner_est(state, robot, order, tentative))
         return math.inf
+
+    def estimate_assignment(
+        self, state: SimulationState, robot: RobotState, order: Order, tentative: Mapping[str, str]
+    ) -> AssignmentTravelEstimate:
+        estimate = getattr(self.inner_planner, "estimate_assignment", None)
+        if callable(estimate):
+            return estimate(state, robot, order, tentative)
+        ticks = self.estimate_ticks(state, robot, order, tentative)
+        return AssignmentTravelEstimate(ticks, ticks)
 
     def plan_paths(
         self,
