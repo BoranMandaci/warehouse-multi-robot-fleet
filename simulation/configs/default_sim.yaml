@@ -41,6 +41,8 @@ scheduling:
     min_improvement: 1.0
     energy_weight: 1.0
     queue_weight: 1.0
+  handover:
+    degraded_after_ticks: 3
   batch_window_ticks: 4
   cbba:
     bundle_size: 3

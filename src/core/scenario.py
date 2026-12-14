@@ -158,6 +158,7 @@ def build_simulation_from_yaml(
         orders={},
         stations=stations,
     )
+    handover_policy = None
     if task_allocator is None:
         with cfg_path.open(encoding="utf-8") as config_file:
             scheduling = yaml.safe_load(config_file).get("scheduling")
@@ -165,6 +166,10 @@ def build_simulation_from_yaml(
             from src.scheduling import build_allocator
 
             task_allocator = build_allocator(scheduling)
+            if "handover" in scheduling:
+                from src.scheduling.contingency_handler import ContingencyHandler
+
+                handover_policy = ContingencyHandler(**scheduling["handover"])
             mode = scheduling.get("mode", "decoupled")
             if mode == "coupled":
                 from src.scheduling.architecture_modes import CoupledAllocator
@@ -184,5 +189,6 @@ def build_simulation_from_yaml(
         config=engine_cfg,
         order_generator=OrderGenerator(warehouse, stations, order_cfg),
         fault_injector=fault_injector,
+        handover_policy=handover_policy,
     )
     return engine, scenario_cfg
