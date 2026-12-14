@@ -8,12 +8,20 @@ from src.mapf.independent_astar import (
     IndependentAStarConfig,
     IndependentAStarPlanner,
 )
+from src.mapf.prioritized_st_astar import (
+    PrioritizedSTAStarConfig,
+    PrioritizedSTAStarPlanner,
+    space_time_astar,
+)
 
 __all__ = [
     "DirectedDistanceCache",
     "IndependentAStarConfig",
     "IndependentAStarPlanner",
+    "PrioritizedSTAStarConfig",
+    "PrioritizedSTAStarPlanner",
     "PriorityConfig",
     "ReservationTable",
     "load_mapf_yaml_section",
+    "space_time_astar",
 ]
