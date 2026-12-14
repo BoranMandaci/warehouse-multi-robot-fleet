@@ -48,3 +48,21 @@ def test_experiment_runner_is_deterministic(tmp_path: Path) -> None:
         rows2 = c2.execute(query).fetchall()
     assert len(rows1) == 3
     assert rows1 == rows2
+
+
+def test_analyze_results_generates_summary_and_latex(tmp_path: Path) -> None:
+    from scripts.analyze_results import build_summary_table, export_latex_tables, load_runs_df
+
+    db_path = tmp_path / "ana.db"
+    run_experiments(suites=["D5"], db_path=db_path, workers=1, fast_mode=True)
+    df = load_runs_df(db_path)
+    summary = build_summary_table(df)
+    assert not summary.empty
+    assert "throughput_per_1000_mean" in summary.columns
+    assert "throughput_per_1000_ci95" in summary.columns
+
+    tex_path = tmp_path / "tables.tex"
+    export_latex_tables(summary, tex_path)
+    assert tex_path.exists()
+    assert r"\begin{table}" in tex_path.read_text(encoding="utf-8")
+

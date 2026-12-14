@@ -1,0 +1,142 @@
+% Otomatik uretilmis D1-D6 deney ozet tablolari (Ortalama +/- %95 Guven Araligi)
+% Kaynak: results/experiments.db -> scripts/analyze_results.py
+
+% --- D1 ---
+\begin{table}[htbp]
+\centering
+\caption{D1 Deney Seti Ozet Sonuclari (Ortalama $\pm$ \%95 GA)}
+\begin{tabular}{lcccc}
+\hline
+Yontem / Konfigurasyon & Throughput & Bekleme (\%) & Gecikme & p95 (ms) \\
+\hline
+congestion\_astar (n=10) & 107.6 $\pm$ 11.4 & 17.3 $\pm$ 3.8 & 6.6 $\pm$ 4.0 & 18.15 $\pm$ 2.78 \\
+independent\_astar (n=10) & 7.1 $\pm$ 4.9 & 76.3 $\pm$ 5.5 & 0.1 $\pm$ 0.2 & 0.96 $\pm$ 0.14 \\
+prioritized\_st\_astar (n=10) & 94.7 $\pm$ 12.1 & 22.7 $\pm$ 7.0 & 5.6 $\pm$ 2.5 & 26.96 $\pm$ 40.88 \\
+congestion\_astar (n=10) & 95.1 $\pm$ 23.4 & 38.6 $\pm$ 9.2 & 1.1 $\pm$ 0.8 & 7.35 $\pm$ 1.93 \\
+independent\_astar (n=10) & 23.6 $\pm$ 9.3 & 73.9 $\pm$ 6.0 & 0.0 $\pm$ 0.0 & 1.01 $\pm$ 0.21 \\
+prioritized\_st\_astar (n=10) & 112.4 $\pm$ 26.2 & 31.0 $\pm$ 9.4 & 1.8 $\pm$ 1.1 & 6.45 $\pm$ 2.04 \\
+congestion\_astar (n=10) & 151.1 $\pm$ 27.7 & 5.6 $\pm$ 2.6 & 3.2 $\pm$ 1.3 & 5.44 $\pm$ 0.91 \\
+independent\_astar (n=10) & 35.1 $\pm$ 7.6 & 53.0 $\pm$ 8.0 & 2.0 $\pm$ 2.2 & 1.28 $\pm$ 0.19 \\
+prioritized\_st\_astar (n=10) & 152.9 $\pm$ 26.1 & 5.6 $\pm$ 3.2 & 3.4 $\pm$ 1.2 & 3.59 $\pm$ 0.89 \\
+congestion\_astar (n=10) & 156.0 $\pm$ 46.1 & 24.6 $\pm$ 8.4 & 0.7 $\pm$ 0.5 & 7.97 $\pm$ 3.68 \\
+independent\_astar (n=10) & 30.2 $\pm$ 7.9 & 72.0 $\pm$ 6.8 & 0.0 $\pm$ 0.0 & 1.16 $\pm$ 0.20 \\
+prioritized\_st\_astar (n=10) & 173.8 $\pm$ 48.3 & 21.5 $\pm$ 8.3 & 0.6 $\pm$ 0.4 & 7.14 $\pm$ 3.67 \\
+\hline
+\end{tabular}
+\end{table}
+
+% --- D2 ---
+\begin{table}[htbp]
+\centering
+\caption{D2 Deney Seti Ozet Sonuclari (Ortalama $\pm$ \%95 GA)}
+\begin{tabular}{lcccc}
+\hline
+Yontem / Konfigurasyon & Throughput & Bekleme (\%) & Gecikme & p95 (ms) \\
+\hline
+cbs (n=5) & 106.7 $\pm$ 27.8 & 2.5 $\pm$ 2.8 & 0.0 $\pm$ 0.0 & 2.47 $\pm$ 2.55 \\
+ecbs\_w1.2 (n=5) & 106.7 $\pm$ 27.8 & 2.5 $\pm$ 2.8 & 0.0 $\pm$ 0.0 & 1.51 $\pm$ 0.35 \\
+ecbs\_w1.5 (n=5) & 106.7 $\pm$ 27.8 & 2.5 $\pm$ 2.8 & 0.0 $\pm$ 0.0 & 1.53 $\pm$ 0.45 \\
+hungarian\_vs\_cbba\_\_cbba (n=5) & 80.0 $\pm$ 37.0 & 17.4 $\pm$ 15.4 & 0.0 $\pm$ 0.0 & 1.13 $\pm$ 0.22 \\
+hungarian\_vs\_cbba\_\_hungarian (n=5) & 66.7 $\pm$ 29.3 & 17.6 $\pm$ 9.0 & 0.0 $\pm$ 0.0 & 1.18 $\pm$ 0.28 \\
+pibt (n=5) & 66.7 $\pm$ 29.3 & 17.6 $\pm$ 9.0 & 0.0 $\pm$ 0.0 & 1.15 $\pm$ 0.23 \\
+rhcr (n=5) & 83.3 $\pm$ 25.3 & 11.4 $\pm$ 10.7 & 0.0 $\pm$ 0.0 & 1.43 $\pm$ 0.18 \\
+cbs (n=10) & 200.0 $\pm$ 73.2 & 9.6 $\pm$ 7.8 & 0.0 $\pm$ 0.0 & 8.03 $\pm$ 8.14 \\
+ecbs\_w1.2 (n=10) & 200.0 $\pm$ 84.1 & 9.8 $\pm$ 7.8 & 0.0 $\pm$ 0.0 & 3.44 $\pm$ 0.87 \\
+ecbs\_w1.5 (n=10) & 200.0 $\pm$ 92.5 & 7.5 $\pm$ 7.0 & 0.0 $\pm$ 0.0 & 2.67 $\pm$ 0.38 \\
+hungarian\_vs\_cbba\_\_cbba (n=10) & 96.7 $\pm$ 27.0 & 30.3 $\pm$ 20.3 & 0.0 $\pm$ 0.0 & 1.74 $\pm$ 0.24 \\
+hungarian\_vs\_cbba\_\_hungarian (n=10) & 83.3 $\pm$ 35.8 & 31.6 $\pm$ 16.1 & 0.0 $\pm$ 0.0 & 1.50 $\pm$ 0.35 \\
+pibt (n=10) & 83.3 $\pm$ 35.8 & 31.6 $\pm$ 16.1 & 0.0 $\pm$ 0.0 & 1.67 $\pm$ 0.37 \\
+rhcr (n=10) & 136.7 $\pm$ 44.9 & 22.7 $\pm$ 18.8 & 0.0 $\pm$ 0.0 & 2.80 $\pm$ 0.67 \\
+cbs (n=20) & 240.0 $\pm$ 66.4 & 27.0 $\pm$ 9.4 & 0.0 $\pm$ 0.1 & 38.03 $\pm$ 34.56 \\
+ecbs\_w1.2 (n=20) & 190.0 $\pm$ 71.1 & 34.8 $\pm$ 14.1 & 0.0 $\pm$ 0.1 & 7.00 $\pm$ 3.33 \\
+ecbs\_w1.5 (n=20) & 210.0 $\pm$ 61.4 & 32.4 $\pm$ 13.9 & 0.0 $\pm$ 0.1 & 4.71 $\pm$ 1.19 \\
+hungarian\_vs\_cbba\_\_cbba (n=20) & 100.0 $\pm$ 65.4 & 45.1 $\pm$ 15.4 & 0.0 $\pm$ 0.0 & 4.98 $\pm$ 1.65 \\
+hungarian\_vs\_cbba\_\_hungarian (n=20) & 86.7 $\pm$ 47.2 & 43.6 $\pm$ 10.9 & 0.0 $\pm$ 0.0 & 3.06 $\pm$ 0.37 \\
+pibt (n=20) & 86.7 $\pm$ 47.2 & 43.6 $\pm$ 10.9 & 0.0 $\pm$ 0.0 & 2.97 $\pm$ 0.50 \\
+rhcr (n=20) & 96.7 $\pm$ 39.8 & 46.8 $\pm$ 7.7 & 0.0 $\pm$ 0.0 & 5.12 $\pm$ 0.47 \\
+ecbs\_w1.2 (n=35) & 140.0 $\pm$ 120.3 & 55.1 $\pm$ 12.8 & 0.3 $\pm$ 0.6 & 8.94 $\pm$ 1.71 \\
+ecbs\_w1.5 (n=35) & 116.7 $\pm$ 63.8 & 55.8 $\pm$ 10.6 & 0.0 $\pm$ 0.1 & 6.59 $\pm$ 0.38 \\
+hungarian\_vs\_cbba\_\_cbba (n=35) & 53.3 $\pm$ 27.0 & 56.2 $\pm$ 11.0 & 0.0 $\pm$ 0.0 & 7.47 $\pm$ 1.23 \\
+hungarian\_vs\_cbba\_\_hungarian (n=35) & 70.0 $\pm$ 30.7 & 49.2 $\pm$ 5.5 & 0.0 $\pm$ 0.0 & 4.73 $\pm$ 1.16 \\
+pibt (n=35) & 70.0 $\pm$ 30.7 & 49.2 $\pm$ 5.5 & 0.0 $\pm$ 0.0 & 4.39 $\pm$ 1.05 \\
+rhcr (n=35) & 60.0 $\pm$ 31.4 & 55.6 $\pm$ 7.1 & 0.0 $\pm$ 0.0 & 8.87 $\pm$ 0.50 \\
+ecbs\_w1.5 (n=50) & 96.7 $\pm$ 44.9 & 62.1 $\pm$ 3.1 & 0.0 $\pm$ 0.0 & 9.50 $\pm$ 0.90 \\
+hungarian\_vs\_cbba\_\_cbba (n=50) & 70.0 $\pm$ 27.0 & 53.6 $\pm$ 8.5 & 0.0 $\pm$ 0.0 & 16.36 $\pm$ 6.86 \\
+hungarian\_vs\_cbba\_\_hungarian (n=50) & 60.0 $\pm$ 23.6 & 53.0 $\pm$ 6.7 & 0.0 $\pm$ 0.0 & 7.46 $\pm$ 1.40 \\
+pibt (n=50) & 60.0 $\pm$ 23.6 & 53.0 $\pm$ 6.7 & 0.0 $\pm$ 0.0 & 7.09 $\pm$ 1.15 \\
+rhcr (n=50) & 73.3 $\pm$ 27.8 & 58.0 $\pm$ 2.8 & 0.0 $\pm$ 0.0 & 13.07 $\pm$ 0.80 \\
+hungarian\_vs\_cbba\_\_cbba (n=75) & 40.0 $\pm$ 11.3 & 55.4 $\pm$ 5.5 & 0.0 $\pm$ 0.0 & 28.63 $\pm$ 25.30 \\
+hungarian\_vs\_cbba\_\_hungarian (n=75) & 26.7 $\pm$ 18.5 & 51.2 $\pm$ 7.4 & 0.0 $\pm$ 0.0 & 12.11 $\pm$ 1.54 \\
+pibt (n=75) & 26.7 $\pm$ 18.5 & 51.2 $\pm$ 7.4 & 0.0 $\pm$ 0.0 & 11.48 $\pm$ 1.97 \\
+rhcr (n=75) & 56.7 $\pm$ 18.5 & 64.4 $\pm$ 5.3 & 0.0 $\pm$ 0.0 & 21.24 $\pm$ 1.44 \\
+\hline
+\end{tabular}
+\end{table}
+
+% --- D3 ---
+\begin{table}[htbp]
+\centering
+\caption{D3 Deney Seti Ozet Sonuclari (Ortalama $\pm$ \%95 GA)}
+\begin{tabular}{lcccc}
+\hline
+Yontem / Konfigurasyon & Throughput & Bekleme (\%) & Gecikme & p95 (ms) \\
+\hline
+coupled\_hungarian\_congestion (n=5) & 138.6 $\pm$ 13.5 & 5.0 $\pm$ 2.4 & 1.3 $\pm$ 1.3 & 15.87 $\pm$ 4.97 \\
+decoupled\_greedy\_st (n=5) & 135.7 $\pm$ 24.3 & 2.8 $\pm$ 3.8 & 1.6 $\pm$ 3.4 & 1.04 $\pm$ 0.05 \\
+decoupled\_hungarian\_st (n=5) & 128.6 $\pm$ 53.2 & 11.7 $\pm$ 24.5 & 1.5 $\pm$ 1.8 & 1.94 $\pm$ 0.62 \\
+coupled\_hungarian\_congestion (n=15) & 87.1 $\pm$ 66.5 & 64.5 $\pm$ 11.1 & 0.0 $\pm$ 0.0 & 49.09 $\pm$ 59.03 \\
+decoupled\_greedy\_st (n=15) & 82.9 $\pm$ 42.3 & 59.8 $\pm$ 18.4 & 3.2 $\pm$ 7.0 & 63.67 $\pm$ 149.92 \\
+decoupled\_hungarian\_st (n=15) & 92.9 $\pm$ 87.6 & 62.1 $\pm$ 20.6 & 0.3 $\pm$ 0.6 & 7.16 $\pm$ 3.79 \\
+\hline
+\end{tabular}
+\end{table}
+
+% --- D4 ---
+\begin{table}[htbp]
+\centering
+\caption{D4 Deney Seti Ozet Sonuclari (Ortalama $\pm$ \%95 GA)}
+\begin{tabular}{lcccc}
+\hline
+Yontem / Konfigurasyon & Throughput & Bekleme (\%) & Gecikme & p95 (ms) \\
+\hline
+exact\_cp\_sat (n=3) & 0.0 $\pm$ 0.0 & 0.0 $\pm$ 0.0 & 4.6 $\pm$ 7.5 & 8056.42 $\pm$ 8.23 \\
+hungarian\_ecbs (n=3) & 44.4 $\pm$ 0.0 & 0.2 $\pm$ 0.3 & 1.9 $\pm$ 2.8 & 0.66 $\pm$ 0.36 \\
+jss\_sa (n=3) & 0.0 $\pm$ 0.0 & 0.0 $\pm$ 0.0 & 0.1 $\pm$ 0.3 & 119.84 $\pm$ 10.45 \\
+exact\_cp\_sat (n=5) & 0.0 $\pm$ 0.0 & 0.0 $\pm$ 0.0 & 0.0 $\pm$ 0.0 & 8375.05 $\pm$ 9.68 \\
+hungarian\_ecbs (n=5) & 88.9 $\pm$ 0.0 & 0.7 $\pm$ 0.6 & 2.0 $\pm$ 1.5 & 1.75 $\pm$ 0.40 \\
+jss\_sa (n=5) & 0.0 $\pm$ 0.0 & 0.0 $\pm$ 0.0 & 0.0 $\pm$ 0.0 & 259.79 $\pm$ 16.71 \\
+exact\_cp\_sat (n=8) & 0.0 $\pm$ 0.0 & 0.0 $\pm$ 0.0 & 0.0 $\pm$ 0.0 & 9487.77 $\pm$ 59.61 \\
+hungarian\_ecbs (n=8) & 125.6 $\pm$ 13.4 & 13.2 $\pm$ 11.3 & 1.5 $\pm$ 1.5 & 2.77 $\pm$ 0.69 \\
+jss\_sa (n=8) & 0.0 $\pm$ 0.0 & 0.0 $\pm$ 0.0 & 0.0 $\pm$ 0.0 & 520.91 $\pm$ 95.63 \\
+\hline
+\end{tabular}
+\end{table}
+
+% --- D5 ---
+\begin{table}[htbp]
+\centering
+\caption{D5 Deney Seti Ozet Sonuclari (Ortalama $\pm$ \%95 GA)}
+\begin{tabular}{lcccc}
+\hline
+Yontem / Konfigurasyon & Throughput & Bekleme (\%) & Gecikme & p95 (ms) \\
+\hline
+opportunistic (n=8) & 100.9 $\pm$ 44.7 & 27.5 $\pm$ 18.5 & 9.0 $\pm$ 4.5 & 5.67 $\pm$ 0.62 \\
+proactive (n=8) & 115.5 $\pm$ 36.7 & 24.7 $\pm$ 25.8 & 6.7 $\pm$ 5.2 & 5.30 $\pm$ 1.18 \\
+reactive (n=8) & 120.0 $\pm$ 39.6 & 24.1 $\pm$ 23.8 & 6.1 $\pm$ 4.7 & 5.27 $\pm$ 1.31 \\
+\hline
+\end{tabular}
+\end{table}
+
+% --- D6 ---
+\begin{table}[htbp]
+\centering
+\caption{D6 Deney Seti Ozet Sonuclari (Ortalama $\pm$ \%95 GA)}
+\begin{tabular}{lcccc}
+\hline
+Yontem / Konfigurasyon & Throughput & Bekleme (\%) & Gecikme & p95 (ms) \\
+\hline
+dynamic\_handover\_deadlock (n=10) & 198.9 $\pm$ 39.5 & 20.1 $\pm$ 10.8 & 4.2 $\pm$ 3.0 & 3.76 $\pm$ 0.59 \\
+static\_no\_handover (n=10) & 36.1 $\pm$ 8.2 & 67.7 $\pm$ 6.2 & 0.0 $\pm$ 0.0 & 1.64 $\pm$ 0.31 \\
+\hline
+\end{tabular}
+\end{table}
