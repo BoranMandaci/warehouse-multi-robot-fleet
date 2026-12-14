@@ -35,6 +35,12 @@ faults: []
 
 scheduling:
   allocator: greedy
+  mode: decoupled
+  coupled:
+    congestion_threshold_ticks: 4
+    min_improvement: 1.0
+    energy_weight: 1.0
+    queue_weight: 1.0
   batch_window_ticks: 4
   cbba:
     bundle_size: 3

@@ -165,6 +165,17 @@ def build_simulation_from_yaml(
             from src.scheduling import build_allocator
 
             task_allocator = build_allocator(scheduling)
+            mode = scheduling.get("mode", "decoupled")
+            if mode == "coupled":
+                from src.scheduling.architecture_modes import CoupledAllocator
+
+                energy_quote = getattr(energy_manager, "quote_assignment", None)
+                if not callable(getattr(path_planner, "estimate_ticks", None)) or not callable(energy_quote):
+                    raise ValueError("Coupled scheduling requires a congestion estimator and assignment energy quotes")
+                task_allocator = CoupledAllocator(task_allocator, path_planner, energy_quote,
+                                                  **scheduling["coupled"])
+            elif mode != "decoupled":
+                raise ValueError(f"Unknown scheduling mode: {mode!r}")
     engine = SimulationEngine(
         state=state,
         path_planner=path_planner or MockPathPlanner(),
