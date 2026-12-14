@@ -26,6 +26,7 @@ from src.mapf.common import (
     is_stationary_robot,
     load_mapf_yaml_section,
     plan_idle_yields,
+    start_heuristic,
 )
 
 StepCostFn = Callable[[Position, Position, int, float], float]
@@ -100,7 +101,7 @@ def space_time_astar(
             return [start]
 
     h_map = distance_cache.distances_to(state, goal, hard_obstacles)
-    h0 = h_map.get(start, math.inf)
+    h0 = start_heuristic(state, start, h_map, hard_obstacles)
     if not math.isfinite(h0):
         return None
 
@@ -177,7 +178,7 @@ def space_time_astar(
             nxt_key = (nxt, nt)
             if nxt_key in closed:
                 continue
-            h_nxt = h_map.get(nxt, math.inf)
+            h_nxt = h0 if nxt == start else h_map.get(nxt, math.inf)
             if not math.isfinite(h_nxt):
                 continue
             if nt + int(h_nxt) > effective_horizon:

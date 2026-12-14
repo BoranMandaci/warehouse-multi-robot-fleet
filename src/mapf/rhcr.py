@@ -33,6 +33,7 @@ from src.mapf.common import (
     is_stationary_robot,
     load_mapf_yaml_section,
     plan_idle_yields,
+    start_heuristic,
 )
 from src.mapf.prioritized_st_astar import StepCostFn, compute_safe_fallback_path
 
@@ -121,7 +122,7 @@ def windowed_space_time_astar(
     kalabilme) ulasildiginda sonlanir. Donus: (yol, tahmini_tam_f_maliyeti, alt_sinir f_min).
     """
     h_map = distance_cache.distances_to(state, goal, hard_obstacles)
-    h0 = h_map.get(start, math.inf)
+    h0 = start_heuristic(state, start, h_map, hard_obstacles)
     if not math.isfinite(h0):
         return None, math.inf, math.inf
 
@@ -250,7 +251,7 @@ def windowed_space_time_astar(
             nxt_key = (nxt, nt)
             if nxt_key in closed:
                 continue
-            h_nxt = h_map.get(nxt, math.inf)
+            h_nxt = h0 if nxt == start else h_map.get(nxt, math.inf)
             if not math.isfinite(h_nxt):
                 continue
             if (nxt, nt) in v_cons:
@@ -614,7 +615,7 @@ class RHCRPlanner(BasePathPlanner):
                 child_f = dict(node.f_costs)
                 child_f[target_rid] = np_f
                 child_lbs = dict(node.lower_bounds)
-                child_lbs[target_rid] = np_lb
+                child_lbs[target_rid] = max(np_lb, node.lower_bounds[target_rid])
                 c_cost = float(sum(child_f.values()))
                 c_lb = float(sum(child_lbs.values()))
                 c_conflicts = find_all_conflicts(

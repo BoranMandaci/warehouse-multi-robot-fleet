@@ -185,6 +185,17 @@ class PIBTPlanner(BasePathPlanner):
             h_maps[rid] = self._distance_cache.distances_to(state, goals[rid], hard_obstacles)
 
         inheritance_count = 0
+        assignment_trail: list[tuple[str, Position]] = []
+
+        def _rollback_to(trail_checkpoint: int, event_checkpoint: int) -> None:
+            while len(assignment_trail) > trail_checkpoint:
+                r_prev, pos_prev = assignment_trail.pop()
+                if assigned_next.get(r_prev) == pos_prev:
+                    del assigned_next[r_prev]
+                if r_prev in reserved_next.get(pos_prev, ()):
+                    reserved_next[pos_prev].remove(r_prev)
+            if len(events) > event_checkpoint:
+                del events[event_checkpoint:]
 
         def _candidate_cells(rid: str, pushed: bool) -> list[Position]:
             robot = state.robots[rid]
@@ -264,9 +275,12 @@ class PIBTPlanner(BasePathPlanner):
                     if swap_conflict:
                         continue
 
-                # Gecici rezervasyon yap
+                # Gecici rezervasyon yap (tam rollback icin checkpoint al)
+                trail_cp = len(assignment_trail)
+                event_cp = len(events)
                 assigned_next[rid] = v
                 reserved_next.setdefault(v, []).append(rid)
+                assignment_trail.append((rid, v))
 
                 # v hucresinde su an oturan ve henuz atanmamis baska robot(lar) varsa it (priority inheritance)
                 blockers = [
@@ -276,9 +290,7 @@ class PIBTPlanner(BasePathPlanner):
                 ]
                 if v != cur and blockers and (len(reserved_next[v]) + len(blockers) > cap):
                     if depth >= self.config.max_backtrack_depth:
-                        # Geri al (backtrack)
-                        del assigned_next[rid]
-                        reserved_next[v].remove(rid)
+                        _rollback_to(trail_cp, event_cp)
                         continue
 
                     all_vacated = True
@@ -296,15 +308,8 @@ class PIBTPlanner(BasePathPlanner):
                         pushed_children.append(blocker)
 
                     if not all_vacated:
-                        # Basarisiz itme -> bu adayi geri al ve sonraki adaya backtrack et
-                        # (Not: sadece bu dalda henuz kabul edilenler degil, tek blocker oldugu
-                        # standart cap=1 durumda pushed_children bostur; cap>1 icin de guvenli geri al)
-                        for ch in pushed_children:
-                            ch_pos = assigned_next.pop(ch, None)
-                            if ch_pos is not None and ch in reserved_next.get(ch_pos, ()):
-                                reserved_next[ch_pos].remove(ch)
-                        del assigned_next[rid]
-                        reserved_next[v].remove(rid)
+                        # Basarisiz itme -> bu dalda yapilan tum alt-zincir atamalarini ve olaylarini geri al
+                        _rollback_to(trail_cp, event_cp)
                         continue
 
                     inheritance_count += len(pushed_children)

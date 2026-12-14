@@ -23,6 +23,39 @@ def manhattan(a: Position, b: Position) -> int:
     return abs(a[0] - b[0]) + abs(a[1] - b[1])
 
 
+def compute_path_cost(warehouse: Any, path: list[Position]) -> float:
+    """Yonlu depo grafinda bir rotanin gercek kenar agirlikli (bekleme=1.0) toplam maliyetini hesaplar."""
+    if len(path) < 2:
+        return 0.0
+    total = 0.0
+    for u, v in zip(path, path[1:]):
+        total += 1.0 if u == v else float(warehouse.edge_cost(u, v))
+    return total
+
+
+def start_heuristic(
+    state: SimulationState,
+    start: Position,
+    h_map: Mapping[Position, float],
+    hard_obstacles: frozenset[Position],
+) -> float:
+    """Baslangic hucresi icin kesin sezgisel; start tikali hucreyse acik komsulardan cikis mesafesini verir."""
+    if start in h_map:
+        return h_map[start]
+    if start not in hard_obstacles:
+        return math.inf
+    best = math.inf
+    for nb, weight in state.warehouse.adjacency.get(start, {}).items():
+        if nb in hard_obstacles or state.warehouse.cells.get(nb) == CellType.OBSTACLE:
+            continue
+        d = h_map.get(nb, math.inf)
+        if math.isfinite(d):
+            cand = float(weight) + d
+            if cand < best:
+                best = cand
+    return best
+
+
 def get_hard_obstacles(state: SimulationState) -> frozenset[Position]:
     """Dinamik tikali hucreler ve BROKEN durumdaki robot konumlarini dondurur."""
     obstacles = set(state.blocked_cells)
@@ -203,7 +236,9 @@ class DirectedDistanceCache:
     ) -> float:
         if start == goal:
             return 0.0
-        return self.distances_to(state, goal, hard_obstacles).get(start, math.inf)
+        obstacles = hard_obstacles if hard_obstacles is not None else get_hard_obstacles(state)
+        h_map = self.distances_to(state, goal, obstacles)
+        return start_heuristic(state, start, h_map, obstacles)
 
 
 def shortest_path_astar(
@@ -229,17 +264,24 @@ def shortest_path_astar(
         if distance_cache is not None
         else None
     )
-    if h_map is not None and start not in h_map:
+    h0 = (
+        start_heuristic(state, start, h_map, obstacles)
+        if h_map is not None
+        else float(manhattan(start, goal))
+    )
+    if not math.isfinite(h0):
         return None
 
     def h_fn(pos: Position) -> float:
+        if pos == start:
+            return h0
         if h_map is not None:
             return h_map.get(pos, math.inf)
         return float(manhattan(pos, goal))
 
     g_score: dict[Position, float] = {start: 0.0}
     came_from: dict[Position, Position] = {}
-    open_heap: list[tuple[float, float, Position]] = [(h_fn(start), 0.0, start)]
+    open_heap: list[tuple[float, float, Position]] = [(h0, 0.0, start)]
     closed: set[Position] = set()
     expansions = 0
 
@@ -414,6 +456,9 @@ class ReservationTable:
         t: int,
         ignore_robot: Optional[str] = None,
     ) -> bool:
+        if u == v:
+            # Zaten bulundugu hucrede kalmak (AISLE_BLOCKED altinda yakalansa bile) giris ihlali degildir
+            return self.occupants_at(v, t + 1, ignore_robot=ignore_robot) < self.capacity(v)
         return self.is_vertex_free(v, t + 1, ignore_robot=ignore_robot) and self.is_edge_free(
             u, v, t, ignore_robot=ignore_robot
         )

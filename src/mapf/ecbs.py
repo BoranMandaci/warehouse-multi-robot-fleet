@@ -28,12 +28,14 @@ from src.mapf.common import (
     DirectedDistanceCache,
     PriorityConfig,
     ReservationTable,
+    compute_path_cost,
     compute_priority_key,
     enforce_step_safety,
     get_hard_obstacles,
     is_stationary_robot,
     load_mapf_yaml_section,
     plan_idle_yields,
+    start_heuristic,
 )
 from src.mapf.prioritized_st_astar import (
     PrioritizedSTAStarConfig,
@@ -120,7 +122,7 @@ def ecbs_low_level_focal_search(
     dugumleri CAT catisma sayisina gore minimize ederek secer.
     """
     h_map = distance_cache.distances_to(state, goal, hard_obstacles)
-    h0 = h_map.get(start, math.inf)
+    h0 = start_heuristic(state, start, h_map, hard_obstacles)
     if not math.isfinite(h0):
         return None, math.inf
 
@@ -255,7 +257,7 @@ def ecbs_low_level_focal_search(
             nxt_key = (nxt, nt)
             if nxt_key in closed:
                 continue
-            h_nxt = h_map.get(nxt, math.inf)
+            h_nxt = h0 if nxt == start else h_map.get(nxt, math.inf)
             if not math.isfinite(h_nxt):
                 continue
             if nt + int(h_nxt) > effective_horizon:
@@ -355,7 +357,7 @@ def solve_ecbs_subset(
         root_sol[rid] = p
         root_lbs[rid] = lb_i
 
-    root_cost = float(sum(len(p) - 1 for p in root_sol.values()))
+    root_cost = float(sum(compute_path_cost(state.warehouse, p) for p in root_sol.values()))
     root_lb = float(sum(root_lbs.values()))
     root_conflicts = find_all_conflicts(
         root_sol, state.warehouse.cell_capacities, horizon_limit=horizon_limit
@@ -490,8 +492,8 @@ def solve_ecbs_subset(
             child_sol = dict(node.solution)
             child_sol[target_rid] = new_path
             child_lbs = dict(node.lower_bounds)
-            child_lbs[target_rid] = new_lb_i
-            child_cost = float(sum(len(p) - 1 for p in child_sol.values()))
+            child_lbs[target_rid] = max(new_lb_i, node.lower_bounds[target_rid])
+            child_cost = float(sum(compute_path_cost(state.warehouse, p) for p in child_sol.values()))
             child_lb = float(sum(child_lbs.values()))
             child_conflicts = find_all_conflicts(
                 child_sol, state.warehouse.cell_capacities, horizon_limit=horizon_limit
