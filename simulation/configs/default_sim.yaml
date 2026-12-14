@@ -32,6 +32,39 @@ order_generator:
   max_weight: 15.0
 
 faults: []
+
+scheduling:
+  allocator: greedy
+  mode: decoupled
+  coupled:
+    congestion_threshold_ticks: 4
+    min_improvement: 1.0
+    energy_weight: 1.0
+    queue_weight: 1.0
+  handover:
+    degraded_after_ticks: 3
+  batch_window_ticks: 4
+  cbba:
+    bundle_size: 3
+    max_rounds: 32
+    queue_weight: 1.0
+    battery_weight: 1.0
+  schedule:
+    horizon_ticks: 1000
+    energy_units_per_soc: 100
+    min_soc: 5.0
+    max_soc: 100.0
+    objective:
+      makespan: 100
+      tardiness: 100
+      energy: 1
+  jss:
+    iterations: 1000
+    initial_temperature: 10.0
+    cooling: 0.995
+  exact:
+    time_limit_seconds: 30.0
+
 energy:
   charging_policy: proactive
   cc_cv_threshold_soc: 80.0

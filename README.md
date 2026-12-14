@@ -29,7 +29,7 @@ Sistem **Strategy Pattern (Plug-and-Play)** mimarisiyle 5 uzmanlık rolüne ayr�
   - Seed tabanlı deterministik Poisson ve Burst sipariş üreteci (`OrderGenerator`), zamanlanmış ve canlı manuel arıza/engel enjektörü (`FaultInjector`: `BREAKDOWN`, `DEGRADED`, `AISLE_BLOCKED`).
   - Katı değişmez doğrulayıcı (`StateVerifier`: düğüm/kenar-takas çarpışması, yasak/tıkalı hücre, istasyon kapasitesi, batarya tutarlılığı, raf-istasyon sipariş bütünlüğü) ve `perf_counter_ns` tabanlı gecikme ölçer (`LatencyTracker`).
 - **Rol 2 — MAPF & Kilitlenme Yönetimi (`src/mapf/`):** *(Geliştirme aşamasında)* Independent A*, Prioritized ST-A*, Congestion-Aware ST-A*, Exact CBS, ECBS, RHCR, PIBT ve Wait-For Graph deadlock kurtarma.
-- **Rol 3 — Görev Dağıtımı, JSS ve MILP (`src/scheduling/`):** *(Geliştirme aşamasında)* Greedy, Hungarian, SSI Auction / CBBA, ALNS/SA, Exact MILP/CP-SAT, Coupled vs. Decoupled modlar ve canlı arıza devri.
+- **Rol 3 — Görev Dağıtımı, JSS ve CP-SAT (`src/scheduling/`):** Greedy, toplu Hungarian ve CBBA; benzetimli tavlama ve ayrık CP-SAT referansı; arıza devri. Coupled mod, Rol 2/4 sağlayıcılarını gerektirir.
 - **Rol 4 — Enerji ve Çok Amaçlı Optimizasyon (`src/energy_moo/`):** *(Geliştirme aşamasında)* Durum/yük bağımlı pil fiziği, CC-CV şarj eğrisi, Reaktif/Proaktif/Fırsatçı şarj politikaları ve NSGA-II / $\epsilon$-Constraint Pareto analizi.
 - **Rol 5 — Canlı Arayüz ve Deney Motoru (`simulation/`):** *(Geliştirme aşamasında)* FastAPI + WebSocket canlı HTML5 Canvas paneli, arayüzsüz paralel benchmark koşucusu ve SQLite/grafik raporlaması.
 
@@ -120,6 +120,18 @@ engine.run(cfg.horizon_ticks)
 print(engine.build_kpi_summary())
 ```
 
+Rol 3 eşleştirme yöntemi `simulation/configs/default_sim.yaml` içindeki
+`scheduling.allocator` alanından `greedy`, `hungarian` veya `cbba` olarak seçilir.
+Küçük, eşleştirilmiş optimizasyon deneyini çalıştırmak için:
+
+```bash
+python -m scripts.run_scheduling_experiments --config simulation/configs/role3_experiments.yaml --suite smoke --output results/role3_smoke.csv
+```
+
+`D2` ve `D4` matrisleri aynı komutu kullanır. `D3` ve `D6` için
+`--providers` ile `create_strategies(config)` işlevini sağlayan entegrasyon
+modülü gerekir. Dosya zaten varsa komut üzerine yazmaz.
+
 ---
 
 ## 08. Test, Deney, Metrik ve Örnek Çıktılar
@@ -127,6 +139,7 @@ print(engine.build_kpi_summary())
 - **Çekirdek Doğrulama Paketi (`src/tests/`):** Harita topolojileri (4 standart harita güçlü bağlantılılık, tek yön kuralları, geçiş cepleri), kinematik dönüş/yavaşlama, sipariş determinizmi, arıza enjeksiyonu/kurtarma, katı değişmez doğrulayıcı, çoklu-robot throughput, pencereli planlayıcı (RHCR) engel dayanıklılığı ve YAML senaryo tekrarlanabilirliği `pytest` ile doğrulanmaktadır.
 - **Standart KPI Çıktıları (`engine.build_kpi_summary()`):** `completed_orders`, `makespan`, `throughput_per_1000`, `total_tardiness`, `mean_tardiness`, `overdue_active_orders`, `uncompleted_tardiness`, `wait_ratio`, `total_distance`, `total_load_distance`, `total_energy_wh`, `energy_per_order_wh`, `jain_fairness_index`, `jain_fairness_load_distance`, `deadlock_count`, `battery_depletion_count`, `reassigned_orders`, `latency_ms` (`p50/p95/max/mean`, atama ve rota ayrımlı).
 - **D1–D6 Deney Sonuçları:** Rol 2–5 modülleri birleştirildikçe `results/` altına işlenecektir.
+- **Rol 3 kesin referansı:** CSV'deki optimum, çarpışmasız MAPF rotaları veya canlı CC-CV fiziği için değil, ayrık süre ve enerji modeli için geçerlidir. Optimum kanıtlanmamışsa optimumdan sapma alanı boştur.
 
 ---
 

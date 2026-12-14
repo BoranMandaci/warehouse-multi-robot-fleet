@@ -1,0 +1,24 @@
+simulation: simulation/configs/default_sim.yaml
+seeds: [11, 23, 41, 59, 83]
+smoke:
+  robots: [2]
+  orders: [2]
+  seeds: [11]
+D2:
+  robots: [5, 10, 20, 35, 50, 75]
+  orders_per_robot: 3
+D3:
+  robots: [4, 6, 15, 20]
+  orders: [12]
+D4:
+  robots: [3, 5, 8]
+  orders: [8, 16, 25]
+D6:
+  robots: [10]
+  orders_per_robot: 5
+  fault_tick: 60
+  fault_fractions: [0.10, 0.25]
+  recovery_window: 20
+release_interval: 2
+deadline_slack: 60
+payload_kg: 1.0

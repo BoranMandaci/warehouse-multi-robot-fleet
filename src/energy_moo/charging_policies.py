@@ -148,6 +148,39 @@ class WarehouseEnergyManager(BaseEnergyManager):
         required = self.estimate_roundtrip_with_charger(robot, task, state)
         return robot.battery_soc >= required
 
+    def quote_assignment(self, state: SimulationState, robot: RobotState, order: Order, travel_ticks: float):
+        from math import ceil, isfinite
+
+        from src.scheduling.architecture_modes import EnergyQuote
+        from src.scheduling.assignment_costs import AssignmentCosts
+
+        costs = AssignmentCosts(state, None)
+        station = state.stations[order.target_station_id]
+        empty = costs.distance(robot.position, order.rack_node)
+        loaded = costs.distance(order.rack_node, station.position)
+        if not isfinite(empty + loaded + travel_ticks):
+            return EnergyQuote(0.0, 0.0, False)
+        task_soc = (
+            self.battery.estimate_travel_drain(ceil(empty), 0.0, actions=self.policy_cfg.pickup_ticks)
+            + self.battery.estimate_travel_drain(ceil(loaded), order.weight, actions=self.policy_cfg.dropoff_ticks)
+            + max(0.0, travel_ticks - empty - loaded) * self.physics_cfg.idle_battery_drain
+        )
+        candidates = []
+        for charger in self.chargers.get_charging_stations(state):
+            distance = costs.distance(station.position, charger.position)
+            if not isfinite(distance):
+                continue
+            wait = self.chargers.estimate_station_wait_ticks(charger, state)
+            reserve = (self.battery.estimate_travel_drain(ceil(distance), 0.0)
+                       + self.policy_cfg.safety_margin_soc)
+            if robot.battery_soc >= task_soc + reserve:
+                candidates.append((distance + wait, charger.station_id, wait))
+        if self.policy_cfg.policy == ChargingPolicyType.REACTIVE:
+            can_accept = robot.battery_soc > max(task_soc, self.policy_cfg.reactive_low_soc)
+        else:
+            can_accept = bool(candidates)
+        return EnergyQuote(task_soc, min(candidates)[2] if candidates else 0.0, can_accept)
+
     def decide_charging(
         self,
         state: SimulationState,
