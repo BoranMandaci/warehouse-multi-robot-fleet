@@ -180,3 +180,41 @@ def test_full_cross_role_stack_with_faults_and_turn_penalty(planner_name: str):
     kpis = engine.build_kpi_summary()
     assert kpis["tick"] == 80
     assert kpis["completed_orders"] > 0
+
+
+def test_deadlock_local_ecbs_skips_passing_bay_occupied_by_idle_robot():
+    spec = {
+        "name": "two_bays_one_idle",
+        "default_cell_capacity": 1,
+        "allow_rack_traversal": False,
+        "rack_horizontal_access_only": False,
+        "station_capacities": {"picking": 1, "charging": 1},
+        "layout": [
+            "#########",
+            "#P.....C#",
+            "###B#B###",
+            "#########",
+        ],
+    }
+    wh, stations = load_warehouse_from_dict(spec)
+    # (3,2) cebinde IDLE robot oturuyor; (5,2) cebi bos!
+    robots = {
+        "R1": RobotState(robot_id="R1", position=(2, 1), status=RobotStatus.MOVING_TO_PICKUP),
+        "R2": RobotState(robot_id="R2", position=(3, 1), status=RobotStatus.MOVING_TO_PICKUP),
+        "R_IDLE": RobotState(robot_id="R_IDLE", position=(3, 2), status=RobotStatus.IDLE),
+    }
+    state = SimulationState(tick=1, warehouse=wh, robots=robots, orders={}, stations=stations)
+    planner = build_path_planner_from_yaml(
+        ROLE2_CONFIG,
+        planner_override="independent_astar",
+        enable_deadlock_recovery=True,
+    )
+    paths, _ = planner.plan_paths(state, {"R1": (6, 1), "R2": (1, 1)})
+
+    # Lokal ECBS dolu (3,2) cebine girmemeli; R2 (4,1) yonune ilerleyip bos (5,2) cebini kullanmali
+    assert (3, 2) not in paths["R1"]
+    assert (3, 2) not in paths["R2"]
+    assert (5, 2) in paths["R2"]
+    assert paths["R2"][1] == (4, 1)
+    assert paths["R1"][1] == (3, 1)
+

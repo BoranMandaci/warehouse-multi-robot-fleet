@@ -478,10 +478,10 @@ class DeadlockResolver:
                     for other_rid, other_robot in state.robots.items():
                         if other_rid in sub_goals:
                             continue
-                        if is_stationary_robot(other_robot, goals):
+                        other_p = paths.get(other_rid, [other_robot.position])
+                        if is_stationary_robot(other_robot, goals) or len(other_p) < 2:
                             ext_res.reserve_stationary(other_rid, other_robot.position, start_t=0)
                         else:
-                            other_p = paths.get(other_rid, [other_robot.position])
                             ext_res.reserve_path(other_rid, other_p, hold_at_end=False, start_t=0)
 
                     sol, stats = solve_ecbs_subset(
