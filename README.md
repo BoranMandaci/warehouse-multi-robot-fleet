@@ -29,7 +29,7 @@ Sistem **Strategy Pattern (Plug-and-Play)** mimarisiyle 5 uzmanlık rolüne ayr�
   - Seed tabanlı deterministik Poisson ve Burst sipariş üreteci (`OrderGenerator`), zamanlanmış ve canlı manuel arıza/engel enjektörü (`FaultInjector`: `BREAKDOWN`, `DEGRADED`, `AISLE_BLOCKED`).
   - Katı değişmez doğrulayıcı (`StateVerifier`: düğüm/kenar-takas çarpışması, yasak/tıkalı hücre, istasyon kapasitesi, batarya tutarlılığı, raf-istasyon sipariş bütünlüğü) ve `perf_counter_ns` tabanlı gecikme ölçer (`LatencyTracker`).
 - **Rol 2 — MAPF & Kilitlenme Yönetimi (`src/mapf/`):** Independent A*, Prioritized ST-A*, Congestion-Aware ST-A*, Exact CBS, ECBS (iki seviyeli Focal Search), RHCR / WHCA*, PIBT ve Wait-For Graph deadlock/livelock kurtarma.
-- **Rol 3 — Görev Dağıtımı, JSS ve CP-SAT (`src/scheduling/`):** Greedy, toplu Hungarian ve dağıtık CBBA; benzetimli tavlama (JSS SA) ve ayrık CP-SAT kesin referansı; Bütünleşik (Coupled) / Hiyerarşik (Decoupled) modlar ve canlı arıza devri (`ContingencyHandler`).
+- **Rol 3 — Görev Dağıtımı, JSS ve CP-SAT (`src/scheduling/`):** Greedy, toplu Hungarian ve dağıtık CBBA; benzetimli tavlama (JSS SA) ve ayrık CP-SAT kesin referansı; Bütünleşik (Coupled — Rol 2 yoğunluk tahmini ve Rol 4 enerji maliyetleriyle) / Hiyerarşik (Decoupled) modlar ve canlı arıza devri (`ContingencyHandler`).
 - **Rol 4 — Enerji ve Çok Amaçlı Optimizasyon (`src/energy_moo/`):** Durum/yük bağımlı pil fiziği, CC-CV şarj eğrisi, `ChargerManager`, Reaktif/Proaktif/Fırsatçı şarj politikaları ve NSGA-II / $\epsilon$-Constraint 2B/3B Pareto analizi.
 - **Rol 5 — Canlı Arayüz, Deney Motoru ve Raporlama (`simulation/`, `results/`, `docs/`, `references/`):** Ortak strateji fabrikası (`simulation/factory.py`), FastAPI + WebSocket + 60 FPS HTML5 Canvas canlı kontrol paneli (`simulation/run_live.py`), `multiprocessing` tabanlı D1–D6 paralel benchmark koşucusu ve SQLite kayıtçısı (`simulation/run_experiments.py`), %95 güven aralıklı istatistik/grafik/LaTeX üreteci (`scripts/analyze_results.py`) ve final analiz raporu (`docs/final_report.md`).
 
@@ -159,9 +159,15 @@ maliyetleri için optimum farkı hesaplanmaz. Komut mevcut dosyanın üzerine ya
 
 ## 09. Yol Haritası ve İlerleme Günlüğü
 
-| DATE | WORK DONE | CURRENT STATUS / ISSUES | NEXT STEP |
-| --- | --- | --- | --- |
-| 2026-12-14 | Rol 3 görev dağıtımı, JSS/CP-SAT ve arıza devri (#13); Rol 2 MAPF (#14) | Her iki PR `main` dalına birleştirildi. | Bütünleşik Rol 3 deneylerini Rol 5 raporuna aktar. |
+| TARİH | YAPILAN ÇALIŞMA | MEVCUT DURUM / SORUN | SONRAKİ ADIM |
+| :--- | :--- | :--- | :--- |
+| 2026-12-12 | **Rol 1 (`feat/core-engine`):** 4 parametrik yönlü depo haritası, 7 aşamalı `SimulationEngine`, `OrderGenerator`, `FaultInjector`, `StateVerifier` ve ortak veri sözleşmeleri `main` dalına birleştirildi. | Çekirdek doğrulama ve regresyon testleri eksiksiz geçiyor. | Rol 2–4 strateji modüllerinin geliştirilmesi. |
+| 2026-12-13 | **Rol 4 (`feat/energy-moo`):** CC-CV `BatteryModel`, `ChargerManager`, Reaktif/Proaktif/Fırsatçı şarj politikaları ve NSGA-II 2B/3B Pareto motoru tamamlandı ve birleştirildi. | Enerji ve Pareto figürleri `results/figures/` altına eklendi. | Rol 3 görev atama ve Rol 2 MAPF entegrasyonu. |
+| 2026-12-14 | **Rol 3 (`feat/scheduling-milp`):** Greedy, Hungarian, CBBA, JSS Simulated Annealing, Exact CP-SAT, Coupled/Decoupled mimari köprüsü ve `ContingencyHandler` tamamlandı ve birleştirildi. | Tüm scheduling birim ve deney testleri geçiyor. | Rol 2 MAPF çözücülerin birleştirilmesi. |
+| 2026-12-14 | **Rol 2 (`feat/mapf-solvers`):** Independent A\*, Prioritized ST-A\*, Congestion-Aware ST-A\*, Exact CBS, ECBS, RHCR, PIBT ve Wait-For Graph deadlock/livelock kurtarma tamamlandı ve birleştirildi. | Sıfır çarpışma ve kilitlenme kurtarma regresyon testleri geçiyor. | Rol 5 canlı arayüz, D1–D6 paralel deney motoru ve final raporu. |
+| 2026-12-14 | **Rol 5 (`feat/simulation-dashboard`):** Ortak strateji fabrikası (`simulation/factory.py`), FastAPI + WebSocket + 60 FPS Canvas canlı kontrol paneli (`simulation/run_live.py`), paralel D1–D6 deney motoru (`simulation/run_experiments.py`), istatistik/grafik/LaTeX üreteci (`scripts/analyze_results.py`), `docs/final_report.md`, `docs/architecture.md` ve `references/references.bib` tamamlandı. | 470 koşumluk D1–D6 matrisi ve tüm `pytest` testleri geçiyor; ekip üyelerinin `cv/` PDF dosyaları bekleniyor. | Ekip CV'lerinin `cv/` altına eklenmesi. |
+| 2026-12-14 | **Rol 3 (`feat/scheduling-integration`):** Bütünleşik Rol 2/Rol 4 deney koşucusu, tekrarlanabilir D6 arıza karşılaştırması ve sınırlı kesin çözücü (CP-SAT) taraması `main` dalına birleştirildi (#15). | Entegre scheduling benchmark sonuçları (`results/role3/`) yayımlandı. | Ekip CV'lerinin `cv/` altına eklenmesi ve final teslimi. |
+
 ---
 
 ## 10. Araştırma Kaynakları ve Referanslar
