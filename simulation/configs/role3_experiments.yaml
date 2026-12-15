@@ -1,4 +1,5 @@
 simulation: simulation/configs/default_sim.yaml
+mapf: simulation/configs/role2_mapf.yaml
 seeds: [11, 23, 41, 59, 83]
 smoke:
   robots: [2]
@@ -7,14 +8,29 @@ smoke:
 D2:
   robots: [5, 10, 20, 35, 50, 75]
   orders_per_robot: 3
+  release_interval: 1
+  horizon_ticks: 260
+  planner: pibt
+  deadlock_recovery: false
 D3:
   robots: [4, 6, 15, 20]
   orders: [12]
+  map_path: assets/maps/narrow_aisle_passing_bays.yaml
+  planner: congestion_astar
+  deadlock_recovery: false
+  exact_time_limit_seconds: 4.0
 D4:
   robots: [3, 5, 8]
   orders: [8, 16, 25]
+  exact_time_limit_seconds: 4.0
 D6:
-  robots: [10]
+  robots: [20]
+  horizon_ticks: 260
+  planner: pibt
+  deadlock_recovery: true
+  deadlock:
+    # Keep sidestep recovery; local ECBS can change outcomes at its wall-clock limit.
+    enable_local_ecbs: false
   orders_per_robot: 5
   fault_tick: 60
   fault_fractions: [0.10, 0.25]

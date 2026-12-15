@@ -1,9 +1,9 @@
 """Paired Role 3 experiments; no cross-objective optimality comparisons."""
+from copy import deepcopy
 from dataclasses import replace
 import argparse
 import csv
 from hashlib import sha256
-from importlib import import_module
 from itertools import product
 import json
 from math import ceil
@@ -16,22 +16,24 @@ import yaml
 from src.core import build_simulation_from_yaml
 from src.core.models import CellType, Order, OrderStatus
 from src.energy_moo.battery_model import BatteryPhysicsConfig
+from src.energy_moo.charging_policies import WarehouseEnergyManager
+from src.mapf import build_path_planner
 from src.scheduling.jss_metaheuristic import solve_jss
 from src.scheduling.milp_solver import optimality_gap_pct, solve_exact
 from src.scheduling.schedule_model import ScheduleConfig, build_instance
 
 
 FIELDS = ('suite', 'seed', 'scenario_hash', 'robots', 'orders', 'method', 'architecture', 'status',
+          'planner', 'deadlock_recovery', 'energy_policy', 'horizon_ticks', 'solver_limit_seconds',
           'objective', 'objective_units', 'lower_bound', 'optimality_gap_pct', 'runtime_seconds',
-          'completed_orders', 'makespan', 'total_tardiness', 'allocation_latency_ms', 'path_latency_ms',
-          'fault_fraction', 'fault_tick', 'recovery_ticks', 'recovery_status')
+          'completed_orders', 'makespan', 'total_tardiness', 'total_energy_wh', 'allocation_latency_ms',
+          'path_latency_ms', 'reassigned_orders', 'fault_fraction', 'fault_tick', 'fault_robot_ids',
+          'recovery_ticks', 'recovery_status')
 
 
-def _build(config, provider):
-    if provider is None:
-        strategies = {}
-    else:
-        strategies = provider(config)
+def _build(config, *, live=False):
+    strategies = dict(path_planner=build_path_planner(config),
+                      energy_manager=WarehouseEnergyManager(config)) if live else {}
     with TemporaryDirectory() as directory:
         path = Path(directory) / 'scenario.yaml'
         path.write_text(yaml.safe_dump(config), encoding='utf-8')
@@ -62,6 +64,7 @@ def _offline(config, state, orders, seed):
         metrics = result.metrics
         yield dict(method=method, architecture='static_schedule', status=result.status,
                    runtime_seconds=result.runtime_seconds, lower_bound=result.lower_bound,
+                   solver_limit_seconds=settings['exact']['time_limit_seconds'] if method == 'cp-sat' else None,
                    objective=metrics.objective if metrics else None, objective_units='weighted_ticks_and_scaled_soc',
                    makespan=metrics.makespan if metrics else None, total_tardiness=metrics.total_tardiness if metrics else None,
                    optimality_gap_pct=optimality_gap_pct(metrics.objective, exact.metrics.objective)
@@ -77,8 +80,11 @@ def _online(engine, orders, config, fault_tick=None, recovery_window=None):
     kpis = engine.build_kpi_summary()
     latency = kpis['latency_ms']
     row = dict(method=config['scheduling']['allocator'], architecture=config['scheduling']['mode'],
+               planner=config['mapf']['planner'], deadlock_recovery=config['mapf']['enable_deadlock_recovery'],
+               energy_policy=engine.energy_manager.policy_cfg.policy.value, horizon_ticks=config['scenario']['horizon_ticks'],
                status='COMPLETED_RUN', completed_orders=kpis['completed_orders'], makespan=kpis['makespan'],
-               total_tardiness=kpis['total_tardiness'], allocation_latency_ms=latency['allocation']['p95_ms'],
+               total_tardiness=kpis['total_tardiness'], total_energy_wh=kpis['total_energy_wh'],
+               reassigned_orders=kpis['reassigned_orders'], allocation_latency_ms=latency['allocation']['p95_ms'],
                path_latency_ms=latency['path_planning']['p95_ms'])
     if fault_tick is not None:
         end = engine.state.tick
@@ -94,45 +100,70 @@ def _online(engine, orders, config, fault_tick=None, recovery_window=None):
     return row
 
 
-def run(config_path, suite, provider=None):
+def run(config_path, suite):
     options = yaml.safe_load(Path(config_path).read_text(encoding='utf-8'))
     matrix = options[suite]
-    if suite in ('D3', 'D6') and provider is None:
-        raise ValueError(f'{suite} requires integrated Role 2/4 providers; pass --providers')
     template = yaml.safe_load(Path(options['simulation']).read_text(encoding='utf-8'))
-    template['scenario']['map_path'] = str(Path(template['scenario']['map_path']).resolve())
+    scenario = template['scenario']
+    scenario['map_path'] = matrix.get('map_path', scenario['map_path'])
+    scenario['horizon_ticks'] = matrix.get('horizon_ticks', scenario['horizon_ticks'])
+    map_path = Path(scenario['map_path']).resolve()
+    map_digest = sha256(map_path.read_bytes()).hexdigest()
+    if 'planner' in matrix:
+        template['mapf'] = yaml.safe_load(Path(options['mapf']).read_text(encoding='utf-8'))['mapf']
+        template['mapf'].update(planner=matrix['planner'],
+                                enable_deadlock_recovery=matrix['deadlock_recovery'])
+        if 'deadlock' in matrix:
+            template['mapf'].setdefault('deadlock', {}).update(matrix['deadlock'])
+    if suite in ('D2', 'D3', 'D6'):
+        mapf = template.setdefault('mapf', {})
+        mapf['planner'] = str(mapf.get('planner', 'prioritized_st_astar')).strip().lower()
+        mapf['enable_deadlock_recovery'] = bool(mapf.get('enable_deadlock_recovery', False))
+    if 'exact_time_limit_seconds' in matrix:
+        template['scheduling']['exact']['time_limit_seconds'] = matrix['exact_time_limit_seconds']
     for count, seed in product(matrix['robots'], matrix.get('seeds', options['seeds'])):
         options_orders = matrix.get('orders') or [matrix['orders_per_robot'] * count]
-        config = yaml.safe_load(yaml.safe_dump(template))
+        config = deepcopy(template)
         config['scenario'].update(num_robots=count, seed=seed)
-        base = _build(config, None)
+        effective = deepcopy(config)
+        if suite == 'D6':
+            effective.pop('faults', None)
+            effective['engine'].pop('enable_fault_preemption', None)
+        config['scenario']['map_path'] = str(map_path)
+        base = _build(config)
         for n in options_orders:
-            orders = list(_orders(base.state, n, seed, options))
+            orders = list(_orders(base.state, n, seed, options | matrix))
             workload = [(o.order_id, o.arrival_time, o.due_time, o.priority, o.rack_node,
                          o.target_station_id, o.weight) for o in orders]
-            fingerprint = sha256(json.dumps([template, matrix, count, seed, workload], sort_keys=True).encode()).hexdigest()
+            case = [effective, map_digest, workload]
+            fingerprint = sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()
             common = dict(suite=suite, seed=seed, robots=count, orders=n, scenario_hash=fingerprint)
+            if suite in ('D2', 'D3', 'D6') and orders and orders[-1].arrival_time > scenario['horizon_ticks']:
+                raise ValueError(f'{suite} horizon does not include all {n} order arrivals')
             if suite in ('smoke', 'D3', 'D4'):
                 for row in _offline(config, base.state, orders, seed):
                     yield common | row
             if suite == 'D2':
                 for allocator in ('hungarian', 'cbba'):
                     config['scheduling']['allocator'] = allocator
-                    yield common | _online(_build(config, provider), orders, config)
+                    yield common | _online(_build(config, live=True), orders, config)
             elif suite == 'D3':
                 for mode in ('decoupled', 'coupled'):
                     config['scheduling']['mode'] = mode
-                    yield common | _online(_build(config, provider), orders, config)
+                    yield common | _online(_build(config, live=True), orders, config)
                 config['scheduling']['mode'] = 'decoupled'
             elif suite == 'D6':
                 for fraction in matrix['fault_fractions']:
                     fault_tick = matrix['fault_tick']
-                    ids = Random(seed).sample(sorted(base.state.robots), ceil(fraction * count))
+                    ids = sorted(Random(seed).sample(sorted(base.state.robots), ceil(fraction * count)))
                     config['faults'] = [dict(trigger_tick=fault_tick, fault_type='breakdown', target_robot_id=rid) for rid in ids]
                     for handover in (False, True):
                         config['engine']['enable_fault_preemption'] = handover
-                        row = _online(_build(config, provider), orders, config, fault_tick, matrix['recovery_window'])
-                        row.update(architecture='handover' if handover else 'static', fault_fraction=fraction, fault_tick=fault_tick)
+                        row = _online(_build(config, live=True), orders, config, fault_tick, matrix['recovery_window'])
+                        row.update(architecture='handover' if handover else 'static',
+                                   fault_fraction=len(ids) / count, fault_tick=fault_tick, fault_robot_ids=';'.join(ids),
+                                   scenario_hash=sha256(json.dumps([*case, config['faults'], matrix['recovery_window']],
+                                                                  sort_keys=True).encode()).hexdigest())
                         yield common | row
 
 
@@ -141,16 +172,12 @@ def main(argv=None):
     parser.add_argument('--config', required=True)
     parser.add_argument('--suite', required=True, choices=('smoke', 'D2', 'D3', 'D4', 'D6'))
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--providers', help='Module exporting create_strategies(config) for engine injection')
     args = parser.parse_args(argv)
-    provider = import_module(args.providers).create_strategies if args.providers else None
-    if args.suite in ('D3', 'D6') and provider is None:
-        parser.error(f'{args.suite} requires integrated Role 2/4 providers; pass --providers')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open('x', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, FIELDS)
         writer.writeheader()
-        writer.writerows(run(args.config, args.suite, provider))
+        writer.writerows(run(args.config, args.suite))
 
 
 if __name__ == '__main__':

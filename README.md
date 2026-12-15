@@ -140,9 +140,11 @@ Küçük, eşleştirilmiş optimizasyon deneyini çalıştırmak için:
 python -m scripts.run_scheduling_experiments --config simulation/configs/role3_experiments.yaml --suite smoke --output results/role3_smoke.csv
 ```
 
-`D2` ve `D4` matrisleri aynı komutu kullanır. `D3` ve `D6` için
-`--providers` ile `create_strategies(config)` işlevini sağlayan entegrasyon
-modülü gerekir. Dosya zaten varsa komut üzerine yazmaz.
+`D2`, `D3`, `D4` ve `D6` için `--suite` değerini değiştirin ve ayrı bir
+çıktı yolu verin. D2 ve D6, PIBT; D3 ise Congestion-Aware Space-Time A*
+kullanır. Canlı deneyler Rol 4 enerji yöneticisini kullanır. D4, aynı
+ayrık modelde benzetimli tavlama ile CP-SAT'ı karşılaştırır; canlı MAPF
+maliyetleri için optimum farkı hesaplanmaz. Komut mevcut dosyanın üzerine yazmaz.
 
 ---
 
@@ -157,16 +159,9 @@ modülü gerekir. Dosya zaten varsa komut üzerine yazmaz.
 
 ## 09. Yol Haritası ve İlerleme Günlüğü
 
-| TARİH | YAPILAN ÇALIŞMA | MEVCUT DURUM / SORUN | SONRAKİ ADIM |
-| :--- | :--- | :--- | :--- |
-| 2026-12-12 | **Rol 1 (`feat/core-engine`):** 4 parametrik yönlü depo haritası, 7 aşamalı `SimulationEngine`, `OrderGenerator`, `FaultInjector`, `StateVerifier` ve ortak veri sözleşmeleri `main` dalına birleştirildi. | Çekirdek doğrulama ve regresyon testleri eksiksiz geçiyor. | Rol 2–4 strateji modüllerinin geliştirilmesi. |
-| 2026-12-13 | **Rol 4 (`feat/energy-moo`):** CC-CV `BatteryModel`, `ChargerManager`, Reaktif/Proaktif/Fırsatçı şarj politikaları ve NSGA-II 2B/3B Pareto motoru tamamlandı ve birleştirildi. | Enerji ve Pareto figürleri `results/figures/` altına eklendi. | Rol 3 görev atama ve Rol 2 MAPF entegrasyonu. |
-| 2026-12-14 | **Rol 3 (`feat/scheduling-milp`):** Greedy, Hungarian, CBBA, JSS Simulated Annealing, Exact CP-SAT, Coupled/Decoupled mimari köprüsü ve `ContingencyHandler` tamamlandı ve birleştirildi. | Tüm scheduling birim ve deney testleri geçiyor. | Rol 2 MAPF çözücülerin birleştirilmesi. |
-| 2026-12-14 | **Rol 2 (`feat/mapf-solvers`):** Independent A\*, Prioritized ST-A\*, Congestion-Aware ST-A\*, Exact CBS, ECBS, RHCR, PIBT ve Wait-For Graph deadlock/livelock kurtarma tamamlandı ve birleştirildi. | Sıfır çarpışma ve kilitlenme kurtarma regresyon testleri geçiyor. | Rol 5 canlı arayüz, D1–D6 paralel deney motoru ve final raporu. |
-| 2026-12-14 | **Rol 5 (`feat/simulation-dashboard`):** Ortak strateji fabrikası (`simulation/factory.py`), FastAPI + WebSocket + 60 FPS Canvas canlı kontrol paneli (`simulation/run_live.py`), paralel D1–D6 deney motoru (`simulation/run_experiments.py`), istatistik/grafik/LaTeX üreteci (`scripts/analyze_results.py`), `docs/final_report.md`, `docs/architecture.md` ve `references/references.bib` tamamlandı. | 470 koşumluk D1–D6 matrisi ve tüm `pytest` testleri geçiyor; ekip üyelerinin `cv/` PDF dosyaları bekleniyor. | Ekip CV'lerinin `cv/` altına eklenmesi ve PR'ın `main`'e birleştirilmesi. |
-
-
-
+| DATE | WORK DONE | CURRENT STATUS / ISSUES | NEXT STEP |
+| --- | --- | --- | --- |
+| 2026-12-14 | Rol 3 görev dağıtımı, JSS/CP-SAT ve arıza devri (#13); Rol 2 MAPF (#14) | Her iki PR `main` dalına birleştirildi. | Bütünleşik Rol 3 deneylerini Rol 5 raporuna aktar. |
 ---
 
 ## 10. Araştırma Kaynakları ve Referanslar

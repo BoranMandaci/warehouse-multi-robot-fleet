@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from src.core.models import (
@@ -14,6 +15,14 @@ from src.core.models import (
 Paths = dict[str, list[Position]]   # robot_id -> [(x1, y1), (x2, y2), ...]
 Assignments = dict[str, str]        # order_id -> robot_id
 ChargingDecisions = dict[str, str]  # robot_id -> charging_station_id
+
+
+@dataclass(frozen=True)
+class AssignmentTravelEstimate:
+    """Separate planner scoring units from elapsed simulation ticks."""
+
+    routing_cost: float
+    elapsed_ticks: float
 
 
 class BasePathPlanner(ABC):

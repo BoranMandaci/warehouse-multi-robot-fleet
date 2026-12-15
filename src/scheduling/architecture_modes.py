@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from math import inf, isfinite
 from typing import Mapping, Protocol
 
-from src.core.interfaces import BaseTaskAllocator
+from src.core.interfaces import AssignmentTravelEstimate, BaseTaskAllocator
 from src.core.models import Order, RobotState, SimulationState
 
 
@@ -26,15 +26,21 @@ class CoupledAllocator(BaseTaskAllocator):
             raise ValueError('Coupled configuration values must be finite and nonnegative')
         self.allocator, self.estimator, self.energy_quote = allocator, estimator, energy_quote
         self.threshold, self.improvement, self.energy_weight, self.queue_weight = values
+        self.estimate_assignment = getattr(estimator, 'estimate_assignment', None)
 
     def pair_cost(self, robot, order, state, proposal=None):
-        ticks = self.estimator.estimate_ticks(state, robot, order, proposal or {})
-        if not isfinite(ticks):
+        tentative = proposal or {}
+        if self.estimate_assignment is None:
+            ticks = self.estimator.estimate_ticks(state, robot, order, tentative)
+            estimate = AssignmentTravelEstimate(ticks, ticks)
+        else:
+            estimate = self.estimate_assignment(state, robot, order, tentative)
+        if not isfinite(estimate.routing_cost) or not isfinite(estimate.elapsed_ticks):
             return inf
-        quote = self.energy_quote(state, robot, order, ticks)
+        quote = self.energy_quote(state, robot, order, estimate.elapsed_ticks)
         if not quote.can_accept:
             return inf
-        return ticks + self.energy_weight * quote.task_soc + self.queue_weight * quote.charger_wait_ticks
+        return estimate.routing_cost + self.energy_weight * quote.task_soc + self.queue_weight * quote.charger_wait_ticks
 
     def allocate(self, state, orders, cost_fn=None):
         def score(proposal):
