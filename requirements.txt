@@ -3,6 +3,7 @@
 numpy==2.5.5
 scipy==1.18.1
 networkx==3.7
+pandas==3.1.2
 
 # Kesin ve cok amacli optimizasyon (Rol 3 & Rol 4)
 ortools==9.15.6755
@@ -10,6 +11,7 @@ pymoo==0.6.2
 
 # Canli web kontrol paneli ve WebSocket akisi (Rol 5)
 fastapi==0.167.0
+pydantic==2.14.4
 uvicorn[standard]==0.56.0
 
 # Yapilandirma, gorsellestirme ve test
@@ -17,3 +19,4 @@ PyYAML==6.0.4
 matplotlib==3.11.2
 seaborn==0.13.2
 pytest==9.2.0
+httpx2==2.18.1
