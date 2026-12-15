@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMR Depo Filosu — Canlı Kontrol Merkezi</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div>
+        <h1>AMR Depo Filosu — Canlı Kontrol Merkezi</h1>
+        <span class="subtitle">MAPF · Görev Çizelgeleme · Enerji &amp; MOO · Gerçek Zamanlı Telemetri</span>
+      </div>
+    </div>
+
+    <div class="transport">
+      <button id="btn-play" class="btn btn-primary">▶ Başlat</button>
+      <button id="btn-pause" class="btn">⏸ Duraklat</button>
+      <button id="btn-step" class="btn">⏭ +1 Adım</button>
+      <button id="btn-reset" class="btn btn-warn">↺ Sıfırla</button>
+      <label class="speed-control">
+        <span>Hız: <strong id="speed-label">6</strong> tick/s</span>
+        <input id="speed-slider" type="range" min="1" max="30" step="1" value="6" />
+      </label>
+      <div class="tick-badge">
+        Tick <strong id="tick-val">0</strong> / <span id="horizon-val">200</span>
+      </div>
+      <div id="ws-status" class="ws-pill offline">Bağlanıyor</div>
+    </div>
+  </header>
+
+  <section class="kpi-strip">
+    <div class="kpi-card">
+      <span class="kpi-label">Üretkenlik</span>
+      <strong class="kpi-value" id="kpi-throughput">0.0</strong>
+      <span class="kpi-unit">sipariş / 1000t</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Tamamlanan / Aktif</span>
+      <strong class="kpi-value" id="kpi-orders">0 / 0</strong>
+      <span class="kpi-unit">sipariş</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Bekleme Oranı</span>
+      <strong class="kpi-value" id="kpi-wait">0.0%</strong>
+      <span class="kpi-unit">tıkanıklık</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Ort. Gecikme</span>
+      <strong class="kpi-value" id="kpi-tardiness">0.0</strong>
+      <span class="kpi-unit">tick</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Birim Enerji</span>
+      <strong class="kpi-value" id="kpi-energy">0.0</strong>
+      <span class="kpi-unit">Wh / sipariş</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Adillik (Jain)</span>
+      <strong class="kpi-value" id="kpi-fairness">0.00</strong>
+      <span class="kpi-unit">[1/n, 1]</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Kilitlenme / Pil Bitişi</span>
+      <strong class="kpi-value" id="kpi-crises">0 / 0</strong>
+      <span class="kpi-unit">olay</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Planlama (p95)</span>
+      <strong class="kpi-value" id="kpi-latency">0.0</strong>
+      <span class="kpi-unit">ms / tick</span>
+    </div>
+  </section>
+
+  <main class="workspace">
+    <!-- Sol Panel: Konfigürasyon ve Canlı Müdahale -->
+    <aside class="panel left-panel">
+      <div class="panel-section">
+        <h2>Hızlı Demo Senaryoları</h2>
+        <div class="preset-buttons">
+          <button class="btn btn-chip" data-preset="narrow_corridor_congestion">Dar Koridor Tıkanıklığı</button>
+          <button class="btn btn-chip" data-preset="charging_stress">Şarj Darboğazı (CC-CV)</button>
+          <button class="btn btn-chip" data-preset="live_fault_handover">Canlı Arıza &amp; Devir</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <h2>Senaryo &amp; Algoritma Seçimi</h2>
+        <div class="form-grid">
+          <label>
+            Depo Haritası
+            <select id="cfg-map"></select>
+          </label>
+          <div class="row-2">
+            <label>
+              Robot Sayısı
+              <input id="cfg-robots" type="number" min="1" max="80" value="6" />
+            </label>
+            <label>
+              Tohum (Seed)
+              <input id="cfg-seed" type="number" min="0" value="42" />
+            </label>
+          </div>
+          <div class="row-2">
+            <label>
+              Sipariş Profili
+              <select id="cfg-order-profile"></select>
+            </label>
+            <label>
+              Varış Hızı
+              <input id="cfg-order-rate" type="number" min="0.05" max="3.0" step="0.05" value="0.25" />
+            </label>
+          </div>
+          <label>
+            MAPF Rota Planlayıcı (Rol 2)
+            <select id="cfg-planner"></select>
+          </label>
+          <label>
+            Görev Dağıtıcı (Rol 3)
+            <select id="cfg-allocator"></select>
+          </label>
+          <div class="row-2">
+            <label>
+              Mimari Mod
+              <select id="cfg-mode"></select>
+            </label>
+            <label>
+              Şarj Politikası (Rol 4)
+              <select id="cfg-charging"></select>
+            </label>
+          </div>
+          <div class="checkbox-row">
+            <label><input id="cfg-deadlock" type="checkbox" checked /> Deadlock Kurtarma</label>
+            <label><input id="cfg-turn" type="checkbox" /> 90° Dönüş Cezası</label>
+          </div>
+          <button id="btn-apply-cfg" class="btn btn-primary full-width">Yapılandırmayı Uygula</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <h2>Canlı Müdahale Aracı</h2>
+        <p class="hint">Bir araç seçip haritada robota veya koridora tıklayın:</p>
+        <div class="tool-group" id="tool-group">
+          <button class="btn tool-btn active" data-tool="inspect">🔍 İncele</button>
+          <button class="btn tool-btn" data-tool="breakdown">🛑 Arıza</button>
+          <button class="btn tool-btn" data-tool="degraded">🐢 Yavaşlat</button>
+          <button class="btn tool-btn" data-tool="aisle_block">🚧 Koridor Kapat</button>
+        </div>
+        <div id="selected-info" class="selected-box">Bir robota tıklayarak detaylarını görün.</div>
+        <div id="active-faults-list" class="faults-list"></div>
+      </div>
+    </aside>
+
+    <!-- Orta Panel: 60 FPS HTML5 Canvas + Katmanlar -->
+    <section class="panel center-panel">
+      <div class="canvas-toolbar">
+        <div class="layer-toggles">
+          <label><input id="layer-paths" type="checkbox" checked /> Space-Time Rotalar</label>
+          <label><input id="layer-heatmap" type="checkbox" checked /> Yoğunluk Isı Haritası</label>
+          <label><input id="layer-waitfor" type="checkbox" checked /> Wait-For Okları</label>
+          <label><input id="layer-battery" type="checkbox" checked /> Pil Çubukları</label>
+          <label><input id="layer-stations" type="checkbox" checked /> İstasyon Kuyrukları</label>
+        </div>
+        <div class="legend">
+          <span class="leg"><i style="background:#38bdf8"></i>Boşta</span>
+          <span class="leg"><i style="background:#f59e0b"></i>Yüke Gidiyor</span>
+          <span class="leg"><i style="background:#22c55e"></i>Taşıyor</span>
+          <span class="leg"><i style="background:#a855f7"></i>Şarj</span>
+          <span class="leg"><i style="background:#fb7185"></i>Bekliyor/Kilitli</span>
+          <span class="leg"><i style="background:#ef4444"></i>Arızalı</span>
+        </div>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="warehouse-canvas"></canvas>
+      </div>
+
+      <div class="trend-bar">
+        <div class="trend-box">
+          <div class="trend-head">Canlı Trend: Üretkenlik (yeşil) &amp; Bekleme % (turuncu)</div>
+          <canvas id="trend-canvas" height="68"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sağ Panel: Canlı Koordinasyon Karar Günlüğü -->
+    <aside class="panel right-panel">
+      <div class="panel-section log-section">
+        <div class="log-header">
+          <h2>Koordinasyon Karar Günlüğü</h2>
+          <button id="btn-clear-log" class="btn btn-xs">Temizle</button>
+        </div>
+        <div class="filter-pills" id="log-filters">
+          <button class="pill active" data-cat="all">Tümü</button>
+          <button class="pill" data-cat="allocation">Atama</button>
+          <button class="pill" data-cat="routing">Rota</button>
+          <button class="pill" data-cat="yielding">Yol Verme</button>
+          <button class="pill" data-cat="deadlock">Kilitlenme</button>
+          <button class="pill" data-cat="charging">Şarj</button>
+          <button class="pill" data-cat="fault_handover">Arıza Devri</button>
+        </div>
+        <div id="event-log" class="event-log"></div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
