@@ -149,15 +149,14 @@ class WarehouseEnergyManager(BaseEnergyManager):
         return robot.battery_soc >= required
 
     def quote_assignment(self, state: SimulationState, robot: RobotState, order: Order, travel_ticks: float):
-        from math import ceil, isfinite
+        from math import ceil, inf, isfinite
 
-        from src.scheduling.architecture_modes import EnergyQuote
-        from src.scheduling.assignment_costs import AssignmentCosts
+        from src.core.graph import directed_distance, shortest_distances
+        from src.core.interfaces import EnergyQuote
 
-        costs = AssignmentCosts(state, None)
         station = state.stations[order.target_station_id]
-        empty = costs.distance(robot.position, order.rack_node)
-        loaded = costs.distance(order.rack_node, station.position)
+        empty = directed_distance(state, robot.position, order.rack_node)
+        loaded = directed_distance(state, order.rack_node, station.position)
         if not isfinite(empty + loaded + travel_ticks):
             return EnergyQuote(0.0, 0.0, False)
         task_soc = (
@@ -166,8 +165,9 @@ class WarehouseEnergyManager(BaseEnergyManager):
             + max(0.0, travel_ticks - empty - loaded) * self.physics_cfg.idle_battery_drain
         )
         candidates = []
+        distances_from_station = shortest_distances(state, station.position)
         for charger in self.chargers.get_charging_stations(state):
-            distance = costs.distance(station.position, charger.position)
+            distance = distances_from_station.get(charger.position, inf)
             if not isfinite(distance):
                 continue
             wait = self.chargers.estimate_station_wait_ticks(charger, state)

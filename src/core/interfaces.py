@@ -25,6 +25,20 @@ class AssignmentTravelEstimate:
     elapsed_ticks: float
 
 
+@dataclass(frozen=True)
+class EnergyQuote:
+    """Rol 3 (gorev dagitimi) <-> Rol 4 (enerji) arasi paylasilan sozlesme tipi.
+
+    Rol 4 enerji yoneticileri bu degeri uretir, Rol 3 tahsis stratejileri
+    (ör. `CoupledAllocator`) tuketir; iki katman da yalnizca bu ortak tipi
+    Rol 1 uzerinden bilir, birbirlerinin somut moduellerini import etmez.
+    """
+
+    task_soc: float
+    charger_wait_ticks: float
+    can_accept: bool
+
+
 class BasePathPlanner(ABC):
     """Rol 2 (MAPF) tum rota algoritmalarini bu siniftan turetecektir."""
 

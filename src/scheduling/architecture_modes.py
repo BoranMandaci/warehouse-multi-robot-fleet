@@ -1,21 +1,15 @@
-from dataclasses import dataclass
 from math import inf, isfinite
 from typing import Mapping, Protocol
 
-from src.core.interfaces import AssignmentTravelEstimate, BaseTaskAllocator
+from src.core.interfaces import AssignmentTravelEstimate, BaseTaskAllocator, EnergyQuote
 from src.core.models import Order, RobotState, SimulationState
+
+__all__ = ["CongestionEstimator", "CoupledAllocator", "EnergyQuote"]
 
 
 class CongestionEstimator(Protocol):
     def estimate_ticks(self, state: SimulationState, robot: RobotState, order: Order,
                        tentative: Mapping[str, str]) -> float: ...
-
-
-@dataclass(frozen=True)
-class EnergyQuote:
-    task_soc: float
-    charger_wait_ticks: float
-    can_accept: bool
 
 
 class CoupledAllocator(BaseTaskAllocator):

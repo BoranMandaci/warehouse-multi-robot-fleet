@@ -508,80 +508,28 @@ class SimulationEngine:
 
         return events
 
+    def _reclaim_order(self, robot, order) -> None:
+        order.status = OrderStatus.PENDING
+        order.assigned_robot_id = None
+        order.reassignment_count += 1
+        self.verifier.picked_up_verified.discard(order.order_id)
+        self._active_actions.pop(robot.robot_id, None)
+        self._release_robot_from_stations(robot.robot_id)
+        robot.active_order_id = None
+        robot.load_weight = 0.0
+        robot.remaining_action_ticks = 0
+        robot.path = [robot.position]
+        if robot.status != RobotStatus.BROKEN:
+            robot.status = RobotStatus.IDLE
+
     def _apply_role3_handovers(self) -> list[DecisionEvent]:
-        from src.scheduling.assignment_costs import AssignmentCosts, eligible_robots
-
-        state = self.state
-        events = []
-        from src.scheduling.architecture_modes import CoupledAllocator
-
-        admission = self.allocation_cost_fn
-        if isinstance(self.task_allocator, CoupledAllocator):
-            def admission(robot, order, state):
-                if self.allocation_cost_fn is not None and self.allocation_cost_fn(robot, order, state) == float("inf"):
-                    return float("inf")
-                return self.task_allocator.pair_cost(robot, order, state, {order.order_id: robot.robot_id})
-        costs = AssignmentCosts(state, admission)
-
-        def reclaim(robot, order):
-            order.status = OrderStatus.PENDING
-            order.assigned_robot_id = None
-            order.reassignment_count += 1
-            self.verifier.picked_up_verified.discard(order.order_id)
-            self._active_actions.pop(robot.robot_id, None)
-            self._release_robot_from_stations(robot.robot_id)
-            robot.active_order_id = None
-            robot.load_weight = 0.0
-            robot.remaining_action_ticks = 0
-            robot.path = [robot.position]
-            if robot.status != RobotStatus.BROKEN:
-                robot.status = RobotStatus.IDLE
-
-        requests = self.handover_policy.propose(state)
-        for request in sorted(requests, key=lambda item: (-state.orders[item.order_id].priority,
-                                                           state.orders[item.order_id].due_time, item.order_id)):
-            source, order = state.robots[request.source_robot_id], state.orders[request.order_id]
-            carrying = order.status == OrderStatus.PICKED_UP
-            if order.status not in (OrderStatus.ASSIGNED, OrderStatus.PICKED_UP):
-                continue
-            candidates = []
-            for robot in eligible_robots(state):
-                score = costs(robot, order)
-                if score < float("inf"):
-                    candidates.append((0, score, robot.robot_id, None))
-            if not candidates:
-                for robot in state.robots.values():
-                    incumbent = state.orders.get(robot.active_order_id)
-                    if (robot.status == RobotStatus.MOVING_TO_PICKUP and not robot.is_degraded
-                            and robot.robot_id != source.robot_id
-                            and robot.robot_id not in self._active_actions and incumbent is not None
-                            and incumbent.status == OrderStatus.ASSIGNED and incumbent.priority < order.priority):
-                        score = costs(robot, order)
-                        if score < float("inf"):
-                            candidates.append((incumbent.priority, score, robot.robot_id, incumbent))
-            reclaim(source, order)
-            replacement_id, displaced_id = None, None
-            if candidates:
-                _, score, replacement_id, displaced = min(candidates)
-                replacement = state.robots[replacement_id]
-                if displaced is not None:
-                    reclaim(replacement, displaced)
-                    displaced_id = displaced.order_id
-                order.status = OrderStatus.ASSIGNED
-                order.assigned_robot_id = replacement_id
-                replacement.active_order_id = order.order_id
-                replacement.status = RobotStatus.MOVING_TO_PICKUP
-                events.append(DecisionEvent(state.tick, EventCategory.ALLOCATION,
-                                            [replacement_id, order.order_id], "Assigned reclaimed order",
-                                            metadata={"strategy": "handover", "score": score,
-                                                      "order_id": order.order_id, "robot_id": replacement_id}))
-            events.append(DecisionEvent(state.tick, EventCategory.FAULT_HANDOVER,
-                                        [source.robot_id, order.order_id], request.reason,
-                                        metadata={"order_id": order.order_id, "from_robot": source.robot_id,
-                                                  "to_robot": replacement_id, "displaced_order_id": displaced_id,
-                                                  "was_carrying": carrying,
-                                                  "reassignment_count": order.reassignment_count}))
-        return events
+        return self.handover_policy.resolve(
+            self.state,
+            self.task_allocator,
+            self.allocation_cost_fn,
+            lambda rid: rid in self._active_actions,
+            self._reclaim_order,
+        )
 
     def _stage_4_task_allocation(self) -> list[DecisionEvent]:
         events: list[DecisionEvent] = []

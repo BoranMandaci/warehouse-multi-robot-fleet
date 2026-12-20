@@ -2,10 +2,12 @@ from src.core.engine import EngineConfig, SimulationEngine, TickSummary
 from src.core.faults import FaultInjector, FaultType, ScheduledFault
 from src.core.interfaces import (
     Assignments,
+    AssignmentTravelEstimate,
     BaseEnergyManager,
     BasePathPlanner,
     BaseTaskAllocator,
     ChargingDecisions,
+    EnergyQuote,
     Paths,
 )
 from src.core.models import (
@@ -47,6 +49,7 @@ from src.core.warehouse import (
 __all__ = [
     "ArrivalProfile",
     "Assignments",
+    "AssignmentTravelEstimate",
     "BaseEnergyManager",
     "BasePathPlanner",
     "BaseTaskAllocator",
@@ -55,6 +58,7 @@ __all__ = [
     "DecisionEvent",
     "Direction",
     "EngineConfig",
+    "EnergyQuote",
     "EventCategory",
     "FaultInjector",
     "FaultType",
