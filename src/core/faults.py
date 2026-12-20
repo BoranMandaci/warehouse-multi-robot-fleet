@@ -3,10 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Any, Iterable, Mapping, Optional
 import yaml
 
 from src.core.models import (
+    CellType,
     DecisionEvent,
     EventCategory,
     OrderStatus,
@@ -68,6 +69,33 @@ class FaultInjector:
         self._counter = 0
         self._in_step_call: bool = False
         self._pending_manual_events: list[DecisionEvent] = []
+        self._managed_blocked_cells: set[Position] = set()
+        self._external_blocked_cells: set[Position] = set()
+
+    def add_scheduled_fault(self, fault: ScheduledFault) -> None:
+        self._scheduled.append(fault)
+
+    def add_scheduled_faults(self, faults: Iterable[ScheduledFault]) -> None:
+        self._scheduled.extend(faults)
+
+    def get_scheduled_faults(self) -> list[ScheduledFault]:
+        return list(self._scheduled)
+
+    def get_active_faults(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "fault_id": af.fault_id,
+                "fault_type": af.fault_type.value,
+                "end_tick": af.end_tick,
+                "robot_id": af.robot_id,
+                "blocked_cells": sorted(af.blocked_cells),
+                "speed_divisor": af.speed_divisor,
+            }
+            for af in self._active.values()
+        ]
+
+    def get_pending_manual_events(self) -> list[DecisionEvent]:
+        return list(self._pending_manual_events)
 
     def _emit(self, event: DecisionEvent) -> DecisionEvent:
         if not self._in_step_call:
@@ -75,19 +103,25 @@ class FaultInjector:
         return event
 
     @classmethod
-    def from_yaml(cls, file_path: str | Path) -> FaultInjector:
-        path = Path(file_path)
-        with path.open("r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f)
-        if not isinstance(raw, dict):
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> FaultInjector:
+        if not isinstance(raw, Mapping):
             raw = {}
         entries = raw.get("faults") if "faults" in raw else raw.get("scheduled_faults")
         entries = entries or []
         scheduled: list[ScheduledFault] = []
         for item in entries:
-            ftype = FaultType(str(item["fault_type"]).lower())
-            target_robot_id = item.get("target_robot_id")
-            cells = [(int(c[0]), int(c[1])) for c in (item.get("target_cells") or [])]
+            if not isinstance(item, Mapping):
+                raise ValueError(f"Gecersiz ariza kaydi (sozluk bekleniyordu): {item!r}")
+            raw_type = item.get("fault_type")
+            if raw_type is None or not str(raw_type).strip():
+                raise ValueError("Ariza kaydinda 'fault_type' alani zorunludur.")
+            ftype = FaultType(str(raw_type).strip().lower())
+            raw_tick = item.get("trigger_tick") if "trigger_tick" in item else item.get("tick")
+            if raw_tick is None:
+                raise ValueError("Ariza kaydinda 'trigger_tick' alani zorunludur.")
+            target_robot_id = item.get("target_robot_id") or item.get("robot_id")
+            raw_cells = item.get("target_cells") if "target_cells" in item else item.get("cells")
+            cells = [(int(c[0]), int(c[1])) for c in (raw_cells or [])]
             if ftype in (FaultType.BREAKDOWN, FaultType.DEGRADED) and not target_robot_id:
                 raise ValueError(f"{ftype.value} arizasi icin target_robot_id zorunludur.")
             if ftype == FaultType.AISLE_BLOCKED and not cells:
@@ -95,9 +129,9 @@ class FaultInjector:
             dur = item.get("duration_ticks")
             scheduled.append(
                 ScheduledFault(
-                    trigger_tick=int(item["trigger_tick"]),
+                    trigger_tick=int(raw_tick),
                     fault_type=ftype,
-                    target_robot_id=target_robot_id,
+                    target_robot_id=str(target_robot_id) if target_robot_id is not None else None,
                     target_cells=cells,
                     duration_ticks=int(dur) if dur is not None else None,
                     speed_divisor=int(item.get("speed_divisor", 2)),
@@ -105,6 +139,13 @@ class FaultInjector:
                 )
             )
         return cls(scheduled_faults=scheduled)
+
+    @classmethod
+    def from_yaml(cls, file_path: str | Path) -> FaultInjector:
+        path = Path(file_path)
+        with path.open("r", encoding="utf-8") as f:
+            raw = yaml.safe_load(f)
+        return cls.from_dict(raw)
 
     def _next_id(self) -> str:
         self._counter += 1
@@ -124,14 +165,28 @@ class FaultInjector:
         offset = 0 if self._in_step_call else 1
         return state.tick + duration_ticks + offset
 
+    def _sync_external_blocked(self, state: SimulationState) -> None:
+        broken_positions = {
+            r.position for r in state.robots.values() if r.status == RobotStatus.BROKEN
+        }
+        effectively_managed = self._managed_blocked_cells | broken_positions
+        current_unmanaged = set(state.blocked_cells) - effectively_managed
+        removed_externally = (
+            self._external_blocked_cells - set(state.blocked_cells)
+        ) - effectively_managed
+        self._external_blocked_cells = (
+            self._external_blocked_cells | current_unmanaged
+        ) - removed_externally
+
     def _recompute_blocked_cells(self, state: SimulationState) -> None:
-        blocked: set[Position] = set()
+        managed: set[Position] = set()
         for active in self._active.values():
-            blocked.update(active.blocked_cells)
+            managed.update(active.blocked_cells)
         for robot in state.robots.values():
             if robot.status == RobotStatus.BROKEN:
-                blocked.add(robot.position)
-        state.blocked_cells = blocked
+                managed.add(robot.position)
+        self._managed_blocked_cells = managed
+        state.blocked_cells = set(self._external_blocked_cells) | managed
 
     def _recompute_degraded_states(self, state: SimulationState) -> None:
         max_divisors: dict[str, int] = {}
@@ -158,6 +213,7 @@ class FaultInjector:
         if robot_id not in state.robots:
             raise KeyError(f"Bilinmeyen robot: {robot_id}")
         self._validate_duration(duration_ticks)
+        self._sync_external_blocked(state)
 
         robot = state.robots[robot_id]
         robot.status = RobotStatus.BROKEN
@@ -232,7 +288,12 @@ class FaultInjector:
         reason: str = "",
     ) -> DecisionEvent:
         self._validate_duration(duration_ticks)
+        self._sync_external_blocked(state)
         valid_cells = {c for c in cells if c in state.warehouse.cells}
+        if not valid_cells:
+            raise ValueError(
+                f"aisle_blocked arizasi icin harita sinirlari icinde en az bir gecerli hucre zorunludur: {cells}"
+            )
         fid = self._next_id()
         end_tick = self._compute_end_tick(state, duration_ticks)
         self._active[fid] = _ActiveFault(
@@ -255,6 +316,7 @@ class FaultInjector:
         )
 
     def recover_fault(self, state: SimulationState, fault_id: str) -> Optional[DecisionEvent]:
+        self._sync_external_blocked(state)
         active = self._active.pop(fault_id, None)
         if active is None:
             return None
@@ -282,7 +344,30 @@ class FaultInjector:
                         robot.load_weight = 0.0
                         robot.status = RobotStatus.IDLE
                 elif robot.target_charging_station_id:
-                    robot.status = RobotStatus.MOVING_TO_CHARGE
+                    st = state.stations.get(robot.target_charging_station_id)
+                    remaining_blocked = set(self._external_blocked_cells)
+                    for af in self._active.values():
+                        remaining_blocked.update(af.blocked_cells)
+                    for other_rid, other_r in state.robots.items():
+                        if other_rid != robot.robot_id and other_r.status == RobotStatus.BROKEN:
+                            remaining_blocked.add(other_r.position)
+                    if (
+                        st is not None
+                        and st.station_type == CellType.CHARGING_STATION
+                        and st.position not in remaining_blocked
+                    ):
+                        robot.status = RobotStatus.MOVING_TO_CHARGE
+                        eta = (
+                            state.tick
+                            + abs(st.position[0] - robot.position[0])
+                            + abs(st.position[1] - robot.position[1])
+                        )
+                        st.reservations[robot.robot_id] = eta
+                    else:
+                        robot.target_charging_station_id = None
+                        robot.charging_target_soc = 100.0
+                        robot.load_weight = 0.0
+                        robot.status = RobotStatus.IDLE
                 else:
                     robot.load_weight = 0.0
                     robot.status = RobotStatus.IDLE
@@ -316,6 +401,7 @@ class FaultInjector:
         )
 
     def __call__(self, state: SimulationState) -> list[DecisionEvent]:
+        self._sync_external_blocked(state)
         events: list[DecisionEvent] = list(self._pending_manual_events)
         self._pending_manual_events.clear()
 

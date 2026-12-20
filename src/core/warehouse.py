@@ -57,6 +57,13 @@ def _parse_cells_and_stations(
     picking_idx = 1
     charging_idx = 1
 
+    picking_cap = int(station_caps.get("picking", 1))
+    charging_cap = int(station_caps.get("charging", 1))
+    if picking_cap < 1 or charging_cap < 1:
+        raise ValueError(
+            f"station_capacities degerleri en az 1 olmalidir: picking={picking_cap}, charging={charging_cap}"
+        )
+
     for y, row in enumerate(layout):
         if len(row) != width:
             raise ValueError(f"Satir {y} genisligi tutarsiz: beklenen {width}, gelen {len(row)}")
@@ -75,7 +82,7 @@ def _parse_cells_and_stations(
                     station_id=sid,
                     station_type=CellType.PICKING_STATION,
                     position=pos,
-                    capacity=int(station_caps.get("picking", 1)),
+                    capacity=picking_cap,
                 )
             elif cell_type == CellType.CHARGING_STATION:
                 sid = f"C{charging_idx}"
@@ -84,7 +91,7 @@ def _parse_cells_and_stations(
                     station_id=sid,
                     station_type=CellType.CHARGING_STATION,
                     position=pos,
-                    capacity=int(station_caps.get("charging", 1)),
+                    capacity=charging_cap,
                 )
 
     return cells, cell_capacities, stations

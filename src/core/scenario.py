@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Mapping, Optional
 import numpy as np
 import yaml
 
@@ -42,14 +42,11 @@ class ScenarioConfig:
             )
 
     @classmethod
-    def from_yaml(cls, file_path: str | Path) -> ScenarioConfig:
-        path = Path(file_path)
-        with path.open("r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f)
-        if not isinstance(raw, dict):
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> ScenarioConfig:
+        if not isinstance(raw, Mapping):
             raw = {}
         sec = (raw.get("scenario") or {}) if "scenario" in raw else {}
-        if not isinstance(sec, dict):
+        if not isinstance(sec, Mapping):
             sec = {}
         return cls(
             map_path=str(sec.get("map_path", "assets/maps/standard_bidirectional.yaml")),
@@ -58,6 +55,13 @@ class ScenarioConfig:
             horizon_ticks=int(sec.get("horizon_ticks", 200)),
             initial_battery_soc=float(sec.get("initial_battery_soc", 100.0)),
         )
+
+    @classmethod
+    def from_yaml(cls, file_path: str | Path) -> ScenarioConfig:
+        path = Path(file_path)
+        with path.open("r", encoding="utf-8") as f:
+            raw = yaml.safe_load(f)
+        return cls.from_dict(raw)
 
 
 def spawn_fleet_deterministically(
@@ -137,12 +141,17 @@ def build_simulation_from_yaml(
 ) -> tuple[SimulationEngine, ScenarioConfig]:
     """Tek YAML yapilandirma dosyasindan tam hazir SimulationEngine ve ScenarioConfig uretir."""
     cfg_path = Path(config_path)
-    scenario_cfg = ScenarioConfig.from_yaml(cfg_path)
+    with cfg_path.open("r", encoding="utf-8") as config_file:
+        raw = yaml.safe_load(config_file)
+    if not isinstance(raw, dict):
+        raw = {}
+
+    scenario_cfg = ScenarioConfig.from_dict(raw)
     resolved_map = _resolve_map_path(scenario_cfg.map_path, cfg_path)
     warehouse, stations = load_warehouse_from_yaml(resolved_map)
-    engine_cfg = EngineConfig.from_yaml(cfg_path)
-    order_cfg = OrderGeneratorConfig.from_yaml(cfg_path)
-    fault_injector = FaultInjector.from_yaml(cfg_path)
+    engine_cfg = EngineConfig.from_dict(raw)
+    order_cfg = OrderGeneratorConfig.from_dict(raw, default_seed=scenario_cfg.seed)
+    fault_injector = FaultInjector.from_dict(raw)
 
     robots = spawn_fleet_deterministically(
         warehouse=warehouse,
@@ -159,17 +168,17 @@ def build_simulation_from_yaml(
         stations=stations,
     )
     handover_policy = None
-    if task_allocator is None:
-        with cfg_path.open(encoding="utf-8") as config_file:
-            scheduling = yaml.safe_load(config_file).get("scheduling")
-        if scheduling is not None:
+    scheduling = raw.get("scheduling")
+    if isinstance(scheduling, dict):
+        handover_cfg = scheduling.get("handover")
+        if isinstance(handover_cfg, dict):
+            from src.scheduling.contingency_handler import ContingencyHandler
+
+            handover_policy = ContingencyHandler(**handover_cfg)
+        if task_allocator is None and "allocator" in scheduling:
             from src.scheduling import build_allocator
 
             task_allocator = build_allocator(scheduling)
-            if "handover" in scheduling:
-                from src.scheduling.contingency_handler import ContingencyHandler
-
-                handover_policy = ContingencyHandler(**scheduling["handover"])
             mode = scheduling.get("mode", "decoupled")
             if mode == "coupled":
                 from src.scheduling.architecture_modes import CoupledAllocator
@@ -177,8 +186,17 @@ def build_simulation_from_yaml(
                 energy_quote = getattr(energy_manager, "quote_assignment", None)
                 if not callable(getattr(path_planner, "estimate_ticks", None)) or not callable(energy_quote):
                     raise ValueError("Coupled scheduling requires a congestion estimator and assignment energy quotes")
-                task_allocator = CoupledAllocator(task_allocator, path_planner, energy_quote,
-                                                  **scheduling["coupled"])
+                coupled_raw = scheduling.get("coupled")
+                coupled_cfg = {
+                    "congestion_threshold_ticks": 4,
+                    "min_improvement": 1.0,
+                    "energy_weight": 1.0,
+                    "queue_weight": 1.0,
+                    **(coupled_raw if isinstance(coupled_raw, dict) else {}),
+                }
+                task_allocator = CoupledAllocator(
+                    task_allocator, path_planner, energy_quote, **coupled_cfg
+                )
             elif mode != "decoupled":
                 raise ValueError(f"Unknown scheduling mode: {mode!r}")
     engine = SimulationEngine(
