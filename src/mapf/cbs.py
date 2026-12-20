@@ -11,6 +11,7 @@ from src.core.interfaces import BasePathPlanner, Paths
 from src.core.models import (
     CellType,
     DecisionEvent,
+    Direction,
     EventCategory,
     Order,
     Position,
@@ -24,8 +25,11 @@ from src.mapf.common import (
     compute_path_cost,
     compute_priority_key,
     enforce_step_safety,
+    expand_kinematic_timeline,
     get_hard_obstacles,
+    is_robot_kinematics_active,
     is_stationary_robot,
+    kinematic_step_transition,
     load_mapf_yaml_section,
     plan_idle_yields,
     start_heuristic,
@@ -262,18 +266,24 @@ def cbs_low_level_search(
     else:
         v_cat, e_cat, goal_hold_cat = {}, {}, {}
 
-    start_key = (start, 0)
-    g_score: dict[tuple[Position, int], float] = {start_key: 0.0}
-    c_score: dict[tuple[Position, int], int] = {start_key: 0}
-    came_from: dict[tuple[Position, int], tuple[Position, int]] = {}
-    # (f, cat_conflicts, h, t, pos) -> f birincil oldugu icin kesin optimalite korunur
-    open_heap: list[tuple[float, int, float, int, Position]] = [(h0, 0, h0, 0, start)]
-    closed: set[tuple[Position, int]] = set()
+    robot = state.robots.get(robot_id)
+    kin_active = is_robot_kinematics_active(state, robot)
+    start_ori = robot.orientation if robot is not None else Direction.NORTH
+
+    start_key = (start, 0, start_ori)
+    g_score: dict[tuple[Position, int, Direction], float] = {start_key: 0.0}
+    c_score: dict[tuple[Position, int, Direction], int] = {start_key: 0}
+    came_from: dict[tuple[Position, int, Direction], tuple[Position, int, Direction]] = {}
+    # (f, cat_conflicts, h, t, pos, ori) -> f birincil oldugu icin kesin optimalite korunur
+    open_heap: list[tuple[float, int, float, int, Position, Direction]] = [
+        (h0, 0, h0, 0, start, start_ori)
+    ]
+    closed: set[tuple[Position, int, Direction]] = set()
     expansions = 0
 
     while open_heap:
-        _, cur_c, _, t, cur = heappop(open_heap)
-        state_key = (cur, t)
+        _, cur_c, _, t, cur, ori = heappop(open_heap)
+        state_key = (cur, t, ori)
         if state_key in closed:
             continue
 
@@ -292,8 +302,7 @@ def cbs_low_level_search(
         if expansions > max_expansions:
             return None
 
-        nt = t + 1
-        if nt > effective_horizon:
+        if t + 1 > effective_horizon:
             continue
 
         g_cur = g_score[state_key]
@@ -305,24 +314,49 @@ def cbs_low_level_search(
             candidates.append((nb, float(neighbors_dict[nb])))
 
         for nxt, step_cost in candidates:
-            nxt_key = (nxt, nt)
+            if kin_active and robot is not None:
+                arr_t, arr_ori = kinematic_step_transition(state, robot, cur, nxt, t, ori)
+            else:
+                arr_t, arr_ori = t + 1, ori
+
+            if arr_t > effective_horizon:
+                continue
+            nxt_key = (nxt, arr_t, arr_ori)
             if nxt_key in closed:
                 continue
             h_nxt = h0 if nxt == start else h_map.get(nxt, math.inf)
             if not math.isfinite(h_nxt):
                 continue
-            if nt + int(h_nxt) > effective_horizon:
-                continue
-            if (nxt, nt) in vertex_constraints:
-                continue
-            if nxt != cur and (cur, nxt, t) in edge_constraints:
-                continue
-            if not stationary_res.can_transition(cur, nxt, t, ignore_robot=robot_id):
+            if arr_t + int(h_nxt) > effective_horizon:
                 continue
 
-            tentative_g = g_cur + step_cost
-            step_cat = count_transition_cat_conflicts(
-                cur, nxt, t, v_cat, e_cat, goal_hold_cat
+            mid_cat = 0
+            if arr_t > t + 1:
+                blocked_mid = False
+                for mid_t in range(t + 1, arr_t):
+                    if (cur, mid_t) in vertex_constraints or not stationary_res.can_transition(
+                        cur, cur, mid_t - 1, ignore_robot=robot_id
+                    ):
+                        blocked_mid = True
+                        break
+                    mid_cat += count_transition_cat_conflicts(
+                        cur, cur, mid_t - 1, v_cat, e_cat, goal_hold_cat
+                    )
+                if blocked_mid:
+                    continue
+
+            move_t = arr_t - 1
+            if (nxt, arr_t) in vertex_constraints:
+                continue
+            if nxt != cur and (cur, nxt, move_t) in edge_constraints:
+                continue
+            if not stationary_res.can_transition(cur, nxt, move_t, ignore_robot=robot_id):
+                continue
+
+            hold_ticks = move_t - t
+            tentative_g = g_cur + float(hold_ticks) + step_cost
+            step_cat = mid_cat + count_transition_cat_conflicts(
+                cur, nxt, move_t, v_cat, e_cat, goal_hold_cat
             )
             tentative_c = cur_c + step_cat
             prev_g = g_score.get(nxt_key, math.inf)
@@ -334,7 +368,7 @@ def cbs_low_level_search(
                 g_score[nxt_key] = tentative_g
                 c_score[nxt_key] = tentative_c
                 came_from[nxt_key] = state_key
-                heappush(open_heap, (tentative_g + h_nxt, tentative_c, h_nxt, nt, nxt))
+                heappush(open_heap, (tentative_g + h_nxt, tentative_c, h_nxt, arr_t, nxt, arr_ori))
 
     return None
 
@@ -342,9 +376,10 @@ def cbs_low_level_search(
 @dataclass
 class _CTNode:
     node_id: int
-    vertex_constraints: dict[str, set[tuple[Position, int]]]
-    edge_constraints: dict[str, set[tuple[Position, Position, int]]]
+    vertex_constraints: dict[str, frozenset[tuple[Position, int]]]
+    edge_constraints: dict[str, frozenset[tuple[Position, Position, int]]]
     solution: dict[str, list[Position]]
+    timelines: dict[str, list[Position]]
     cost: float
     conflicts: list[Conflict]
 
@@ -370,8 +405,9 @@ def solve_cbs_subset(
         return {}, stats
 
     root_sol: dict[str, list[Position]] = {}
-    root_vcons: dict[str, set[tuple[Position, int]]] = {r: set() for r in rids}
-    root_econs: dict[str, set[tuple[Position, Position, int]]] = {r: set() for r in rids}
+    root_timelines: dict[str, list[Position]] = {}
+    root_vcons: dict[str, frozenset[tuple[Position, int]]] = {r: frozenset() for r in rids}
+    root_econs: dict[str, frozenset[tuple[Position, Position, int]]] = {r: frozenset() for r in rids}
 
     for rid in rids:
         p = cbs_low_level_search(
@@ -386,23 +422,25 @@ def solve_cbs_subset(
             hard_obstacles=hard_obstacles,
             max_time_horizon=max_time_horizon,
             max_expansions=low_level_max_expansions,
-            cat_solution=root_sol,
+            cat_solution=root_timelines,
             horizon_limit=horizon_limit,
         )
         if p is None:
             stats.solve_time_ms = (time.perf_counter() - t0) * 1000.0
             return None, stats
         root_sol[rid] = p
+        root_timelines[rid] = expand_kinematic_timeline(state, state.robots[rid], p)
 
-    root_cost = float(sum(compute_path_cost(state.warehouse, p) for p in root_sol.values()))
+    root_cost = float(sum(compute_path_cost(state.warehouse, tl) for tl in root_timelines.values()))
     root_conflicts = find_all_conflicts(
-        root_sol, state.warehouse.cell_capacities, horizon_limit=horizon_limit
+        root_timelines, state.warehouse.cell_capacities, horizon_limit=horizon_limit
     )
     root = _CTNode(
         node_id=0,
         vertex_constraints=root_vcons,
         edge_constraints=root_econs,
         solution=root_sol,
+        timelines=root_timelines,
         cost=root_cost,
         conflicts=root_conflicts,
     )
@@ -445,12 +483,16 @@ def solve_cbs_subset(
             ]
 
         for target_rid, v_con, e_con in branches:
-            child_vcons = {r: set(s) for r, s in node.vertex_constraints.items()}
-            child_econs = {r: set(s) for r, s in node.edge_constraints.items()}
             if v_con is not None:
-                child_vcons[target_rid].add(v_con)
+                child_vcons = dict(node.vertex_constraints)
+                child_vcons[target_rid] = node.vertex_constraints[target_rid] | {v_con}
+            else:
+                child_vcons = node.vertex_constraints
             if e_con is not None:
-                child_econs[target_rid].add(e_con)
+                child_econs = dict(node.edge_constraints)
+                child_econs[target_rid] = node.edge_constraints[target_rid] | {e_con}
+            else:
+                child_econs = node.edge_constraints
 
             new_path = cbs_low_level_search(
                 state=state,
@@ -464,7 +506,7 @@ def solve_cbs_subset(
                 hard_obstacles=hard_obstacles,
                 max_time_horizon=max_time_horizon,
                 max_expansions=low_level_max_expansions,
-                cat_solution=node.solution,
+                cat_solution=node.timelines,
                 horizon_limit=horizon_limit,
             )
             if new_path is None:
@@ -472,15 +514,22 @@ def solve_cbs_subset(
 
             child_sol = dict(node.solution)
             child_sol[target_rid] = new_path
-            child_cost = float(sum(compute_path_cost(state.warehouse, p) for p in child_sol.values()))
+            child_timelines = dict(node.timelines)
+            child_timelines[target_rid] = expand_kinematic_timeline(
+                state, state.robots[target_rid], new_path
+            )
+            child_cost = float(
+                sum(compute_path_cost(state.warehouse, tl) for tl in child_timelines.values())
+            )
             child_conflicts = find_all_conflicts(
-                child_sol, state.warehouse.cell_capacities, horizon_limit=horizon_limit
+                child_timelines, state.warehouse.cell_capacities, horizon_limit=horizon_limit
             )
             child = _CTNode(
                 node_id=next_id,
                 vertex_constraints=child_vcons,
                 edge_constraints=child_econs,
                 solution=child_sol,
+                timelines=child_timelines,
                 cost=child_cost,
                 conflicts=child_conflicts,
             )
@@ -657,7 +706,12 @@ class ExactCBSPlanner(BasePathPlanner):
 
         for rid, path in sol.items():
             paths[rid] = path
-            combined_res.reserve_path(rid, path, hold_at_end=True, start_t=0)
+            combined_res.reserve_path(
+                rid,
+                expand_kinematic_timeline(state, state.robots[rid], path),
+                hold_at_end=True,
+                start_t=0,
+            )
             if len(path) >= 2:
                 active_desired_next.add(path[1])
 
@@ -695,7 +749,12 @@ class ExactCBSPlanner(BasePathPlanner):
                 hard_obstacles=hard_obstacles,
             )
             paths[rid] = fb
-            combined_res.reserve_path(rid, fb, hold_at_end=False, start_t=0)
+            combined_res.reserve_path(
+                rid,
+                expand_kinematic_timeline(state, state.robots[rid], fb),
+                hold_at_end=False,
+                start_t=0,
+            )
             if len(fb) >= 2 and fb[1] != cur:
                 active_desired_next.add(fb[1])
 

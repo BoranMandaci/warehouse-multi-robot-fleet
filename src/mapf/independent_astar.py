@@ -18,6 +18,7 @@ from src.core.models import (
 from src.mapf.common import (
     DirectedDistanceCache,
     PriorityConfig,
+    ReservationTable,
     compute_priority_key,
     enforce_step_safety,
     get_hard_obstacles,
@@ -34,6 +35,12 @@ class IndependentAStarConfig:
     max_expansions: Optional[int] = None
     deduplicate_wait_events: bool = True
     priority: PriorityConfig = field(default_factory=PriorityConfig)
+
+    def __post_init__(self) -> None:
+        if self.max_expansions is not None and self.max_expansions < 1:
+            raise ValueError(
+                f"max_expansions None veya en az 1 olmalidir: {self.max_expansions}"
+            )
 
     @classmethod
     def from_dict(cls, data: Optional[Mapping[str, Any]]) -> IndependentAStarConfig:
@@ -98,6 +105,13 @@ class IndependentAStarPlanner(BasePathPlanner):
         paths: Paths = {}
         events: list[DecisionEvent] = []
         hard_obstacles = get_hard_obstacles(state)
+        ext_res: Optional[ReservationTable] = None
+        if reservations is not None:
+            ext_res = ReservationTable(
+                cell_capacities=state.warehouse.cell_capacities,
+                hard_obstacles=hard_obstacles,
+            )
+            ext_res.load_external_reservations(reservations)
 
         # 1. Her aktif robot icin diger robotlari goz ardi eden bagimsiz en kisa A* yolu
         active_rids: list[str] = []
@@ -184,6 +198,7 @@ class IndependentAStarPlanner(BasePathPlanner):
             hard_obstacles=hard_obstacles,
             priority_order=priority_order,
             planner_tag="IndependentA*",
+            external_reservations=ext_res,
         )
 
         # Bekleme olaylarini deduplicate et (istege bagli)

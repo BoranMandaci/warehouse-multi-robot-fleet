@@ -5,11 +5,13 @@ from heapq import heappop, heappush
 import math
 from pathlib import Path
 from typing import Any, Mapping, Optional
+import weakref
 import yaml
 
 from src.core.models import (
     CellType,
     DecisionEvent,
+    Direction,
     EventCategory,
     Order,
     Position,
@@ -21,6 +23,159 @@ from src.core.models import (
 
 def manhattan(a: Position, b: Position) -> int:
     return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+def direction_between(u: Position, v: Position) -> Optional[Direction]:
+    """Komsu iki hucre arasindaki hareket yonunu dondurur (engine.py ile birebir ayni)."""
+    dx, dy = v[0] - u[0], v[1] - u[1]
+    if (dx, dy) == (0, -1):
+        return Direction.NORTH
+    if (dx, dy) == (1, 0):
+        return Direction.EAST
+    if (dx, dy) == (0, 1):
+        return Direction.SOUTH
+    if (dx, dy) == (-1, 0):
+        return Direction.WEST
+    return None
+
+
+def step_turn_towards(current: Direction, target: Direction) -> Direction:
+    """Hedef yone dogru 90 derecelik tek donus adimi (engine.py ile birebir ayni)."""
+    diff = (target.value - current.value) % 4
+    if diff == 0:
+        return current
+    if diff in (1, 2):
+        return Direction((current.value + 1) % 4)
+    return Direction((current.value - 1) % 4)
+
+
+def turn_steps_between(current: Direction, target: Direction) -> int:
+    """Iki yon arasindaki minimum 90 derecelik donus sayisi (0, 1 veya 2)."""
+    diff = (target.value - current.value) % 4
+    return 2 if diff == 2 else (0 if diff == 0 else 1)
+
+
+def is_robot_kinematics_active(
+    state: SimulationState,
+    robot: Optional[RobotState],
+) -> bool:
+    """Robot icin donus cezasi veya degraded hiz boleni aktif mi?"""
+    if robot is None:
+        return False
+    return bool(
+        state.enable_turn_penalty
+        or (robot.is_degraded and max(1, robot.speed_divisor) > 1)
+    )
+
+
+def can_robot_move_at_tick(robot: RobotState, engine_tick: int) -> bool:
+    """Robotun verilen motor tick'inde fiziksel olarak hareket/donus yapabilme durumu."""
+    if not robot.is_degraded:
+        return True
+    return (engine_tick % max(1, robot.speed_divisor)) == 0
+
+
+def kinematic_step_transition(
+    state: SimulationState,
+    robot: RobotState,
+    cur: Position,
+    nxt: Position,
+    t: int,
+    ori: Direction,
+) -> tuple[int, Direction]:
+    """(cur, t, ori) -> nxt gecisinin motor kinematigine gore (varis_t, yeni_ori) sonucu."""
+    if nxt == cur:
+        return t + 1, ori
+
+    req_dir = direction_between(cur, nxt)
+    cur_t = t
+    cur_ori = ori
+    speed_div = max(1, robot.speed_divisor) if robot.is_degraded else 1
+    turn_pen = state.enable_turn_penalty
+
+    while True:
+        engine_tick = state.tick + cur_t
+        if speed_div > 1 and (engine_tick % speed_div) != 0:
+            cur_t += 1
+            continue
+        if turn_pen and req_dir is not None and cur_ori != req_dir:
+            cur_ori = step_turn_towards(cur_ori, req_dir)
+            cur_t += 1
+            continue
+        final_ori = req_dir if req_dir is not None else cur_ori
+        return cur_t + 1, final_ori
+
+
+def simulate_kinematic_trace(
+    state: SimulationState,
+    robot: RobotState,
+    spatial_path: list[Position],
+    max_ticks: Optional[int] = None,
+) -> list[tuple[Position, Direction, int]]:
+    """engine.py'nin spatial_path'i tick-tick nasil yurutucegini simule eder.
+
+    Her t anindaki (pos, ori, spatial_idx) uclusunu dondurur.
+    """
+    if not spatial_path:
+        return [(robot.position, robot.orientation, 0)]
+
+    trace: list[tuple[Position, Direction, int]] = [(spatial_path[0], robot.orientation, 0)]
+    if len(spatial_path) == 1:
+        if max_ticks is not None:
+            for _ in range(max_ticks):
+                trace.append((spatial_path[0], robot.orientation, 0))
+        return trace
+
+    idx = 0
+    ori = robot.orientation
+    t = 0
+    speed_div = max(1, robot.speed_divisor) if robot.is_degraded else 1
+    turn_pen = state.enable_turn_penalty
+    hard_cap = (
+        max_ticks
+        if max_ticks is not None
+        else len(spatial_path) * (speed_div * 3 + 1) + 4
+    )
+
+    while t < hard_cap:
+        if idx + 1 >= len(spatial_path):
+            if max_ticks is None:
+                break
+            trace.append((spatial_path[-1], ori, idx))
+            t += 1
+            continue
+
+        cur = spatial_path[idx]
+        nxt = spatial_path[idx + 1]
+        engine_tick = state.tick + t
+        if nxt == cur:
+            idx += 1
+        elif speed_div > 1 and (engine_tick % speed_div) != 0:
+            pass
+        else:
+            req_dir = direction_between(cur, nxt)
+            if turn_pen and req_dir is not None and ori != req_dir:
+                ori = step_turn_towards(ori, req_dir)
+            else:
+                if req_dir is not None:
+                    ori = req_dir
+                idx += 1
+        t += 1
+        trace.append((spatial_path[idx], ori, idx))
+
+    return trace
+
+
+def expand_kinematic_timeline(
+    state: SimulationState,
+    robot: Optional[RobotState],
+    spatial_path: list[Position],
+) -> list[Position]:
+    """spatial_path'in her tick'teki fiziksel konum dizisini dondurur (kinematik kapaliysa sifir ek yuk)."""
+    if not is_robot_kinematics_active(state, robot) or len(spatial_path) < 2:
+        return spatial_path
+    assert robot is not None
+    return [pos for pos, _, _ in simulate_kinematic_trace(state, robot, spatial_path)]
 
 
 def compute_path_cost(warehouse: Any, path: list[Position]) -> float:
@@ -104,6 +259,28 @@ class PriorityConfig:
     carrying_bonus: float = 15.0
     wait_tick_weight: float = 1.5
 
+    def __post_init__(self) -> None:
+        if (
+            self.critical_soc < 0.0
+            or self.critical_soc > 100.0
+            or not math.isfinite(self.critical_soc)
+        ):
+            raise ValueError(
+                f"critical_soc [0.0, 100.0] araliginda sonlu sayi olmalidir: {self.critical_soc}"
+            )
+        if self.express_due_bonus < 0.0 or not math.isfinite(self.express_due_bonus):
+            raise ValueError(
+                f"express_due_bonus negatif olmayan sonlu sayi olmalidir: {self.express_due_bonus}"
+            )
+        if self.carrying_bonus < 0.0 or not math.isfinite(self.carrying_bonus):
+            raise ValueError(
+                f"carrying_bonus negatif olmayan sonlu sayi olmalidir: {self.carrying_bonus}"
+            )
+        if self.wait_tick_weight < 0.0 or not math.isfinite(self.wait_tick_weight):
+            raise ValueError(
+                f"wait_tick_weight negatif olmayan sonlu sayi olmalidir: {self.wait_tick_weight}"
+            )
+
     @classmethod
     def from_dict(cls, data: Optional[Mapping[str, Any]]) -> PriorityConfig:
         if not data:
@@ -158,16 +335,54 @@ class DirectedDistanceCache:
 
     def __init__(self, max_entries: int = 512) -> None:
         self._max_entries = max(16, int(max_entries))
+        self._next_wh_token: int = 1
+        # wh_id -> (monotonik benzersiz token, weakref) : GC sonrasi id() tekrari carpismasini onler
+        self._wh_refs: dict[int, tuple[int, weakref.ref[Any]]] = {}
         self._rev_adj_key: Optional[tuple[int, int, frozenset[Position]]] = None
         self._rev_adj: dict[Position, list[tuple[Position, float]]] = {}
         self._dist_cache: dict[tuple[int, frozenset[Position], Position], dict[Position, float]] = {}
+
+    def _invalidate_token(self, token: int) -> None:
+        if self._rev_adj_key is not None and self._rev_adj_key[0] == token:
+            self._rev_adj_key = None
+            self._rev_adj = {}
+        stale_keys = [k for k in self._dist_cache if k[0] == token]
+        for k in stale_keys:
+            self._dist_cache.pop(k, None)
+
+    def _warehouse_token(self, warehouse: Any) -> int:
+        wh_id = id(warehouse)
+        entry = self._wh_refs.get(wh_id)
+        if entry is not None:
+            token, ref = entry
+            if ref() is warehouse:
+                return token
+            self._wh_refs.pop(wh_id, None)
+            self._invalidate_token(token)
+
+        token = self._next_wh_token
+        self._next_wh_token += 1
+
+        def _on_finalize(_ref: Any, wid: int = wh_id, tok: int = token) -> None:
+            cur = self._wh_refs.get(wid)
+            if cur is not None and cur[0] == tok:
+                self._wh_refs.pop(wid, None)
+            self._invalidate_token(tok)
+
+        try:
+            self._wh_refs[wh_id] = (token, weakref.ref(warehouse, _on_finalize))
+        except TypeError:
+            # Weakref desteklemeyen mock/ozel nesnelerde eski onbellekle cakismayan taze token don
+            pass
+        return token
 
     def _get_reverse_adj(
         self,
         state: SimulationState,
         hard_obstacles: frozenset[Position],
     ) -> dict[Position, list[tuple[Position, float]]]:
-        key = (id(state.warehouse), len(state.warehouse.adjacency), hard_obstacles)
+        wh_token = self._warehouse_token(state.warehouse)
+        key = (wh_token, len(state.warehouse.adjacency), hard_obstacles)
         if self._rev_adj_key == key:
             return self._rev_adj
 
@@ -193,7 +408,8 @@ class DirectedDistanceCache:
         hard_obstacles: Optional[frozenset[Position]] = None,
     ) -> dict[Position, float]:
         obstacles = hard_obstacles if hard_obstacles is not None else get_hard_obstacles(state)
-        cache_key = (id(state.warehouse), obstacles, goal)
+        wh_token = self._warehouse_token(state.warehouse)
+        cache_key = (wh_token, obstacles, goal)
         cached = self._dist_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -641,6 +857,7 @@ def enforce_step_safety(
     hard_obstacles: frozenset[Position],
     priority_order: Optional[list[str]] = None,
     planner_tag: str = "MAPF",
+    external_reservations: Optional[ReservationTable] = None,
 ) -> list[DecisionEvent]:
     """t -> t+1 tek adimda sifir vertex/edge carpismasi ve fiziksel tutarlilik garantisi uygular."""
     events: list[DecisionEvent] = []
@@ -680,6 +897,19 @@ def enforce_step_safety(
             intended[rid] = cur
             paths[rid] = [cur, cur] if rid in goals and goals[rid] != cur else [cur]
             continue
+        # Motor kinematigi farkindaligi: degraded yavaslama veya donus tick'inde robot
+        # fiziksel olarak t+1'de cur'da kalir; paths[rid] korunur ki engine donusu uygulayabilsin
+        if nxt != cur:
+            degraded_hold = not can_robot_move_at_tick(robot, state.tick)
+            req_dir = direction_between(cur, nxt) if state.enable_turn_penalty else None
+            turn_hold = (
+                state.enable_turn_penalty
+                and req_dir is not None
+                and robot.orientation != req_dir
+            )
+            if degraded_hold or turn_hold:
+                intended[rid] = cur
+                continue
         intended[rid] = nxt
 
     # Sabit noktaya ulasana kadar vertex & edge takas catismalarini oncelige gore coz
@@ -710,6 +940,19 @@ def enforce_step_safety(
                 },
             )
         )
+
+    # 0. Harici rezervasyon kontrolu (t=0 kenar takasi ve t=1 dugum engelleri)
+    if external_reservations is not None:
+        for rid in ordered_rids:
+            cur = state.robots[rid].position
+            nxt = intended[rid]
+            if nxt == cur:
+                continue
+            if not external_reservations.can_transition(cur, nxt, 0, ignore_robot=rid):
+                _hold(
+                    rid,
+                    f"[{planner_tag}] {rid}, harici rezervasyon nedeniyle {nxt} hucresine girmeden bekledi.",
+                )
 
     changed = True
     while changed:
@@ -752,14 +995,23 @@ def enforce_step_safety(
 
         for pos, rids_at_pos in occ_map.items():
             cap = state.warehouse.cell_capacities.get(pos, 1)
-            if len(rids_at_pos) <= cap:
+            ext_rids: set[str] = set()
+            if external_reservations is not None:
+                in_group = set(rids_at_pos)
+                for er in external_reservations.vertex.get((pos, 1), ()):
+                    if er not in in_group:
+                        ext_rids.add(er)
+                for t_start, er in external_reservations.permanent.get(pos, ()):
+                    if 1 >= t_start and er not in in_group:
+                        ext_rids.add(er)
+            if len(rids_at_pos) + len(ext_rids) <= cap:
                 continue
             # Yerinde duran robotlar kesinlikle kalir; hareket edenlerden dusuk oncelikliler durdurulur
             stayers = [r for r in rids_at_pos if intended[r] == state.robots[r].position]
             movers = [r for r in rids_at_pos if intended[r] != state.robots[r].position]
             movers.sort(key=lambda r: priority_rank[r])
 
-            allowed_movers = max(0, cap - len(stayers))
+            allowed_movers = max(0, cap - len(stayers) - len(ext_rids))
             held_movers = movers[allowed_movers:]
             blocker = stayers[0] if stayers else (movers[0] if movers else None)
             for loser in held_movers:

@@ -10,6 +10,7 @@ from src.core.interfaces import BasePathPlanner, Paths
 from src.core.models import (
     CellType,
     DecisionEvent,
+    Direction,
     EventCategory,
     Order,
     Position,
@@ -22,8 +23,11 @@ from src.mapf.common import (
     ReservationTable,
     compute_priority_key,
     enforce_step_safety,
+    expand_kinematic_timeline,
     get_hard_obstacles,
+    is_robot_kinematics_active,
     is_stationary_robot,
+    kinematic_step_transition,
     load_mapf_yaml_section,
     plan_idle_yields,
     start_heuristic,
@@ -121,18 +125,21 @@ def space_time_astar(
 
     v_cons = vertex_constraints or set()
     e_cons = edge_constraints or set()
+    robot = state.robots.get(robot_id)
+    kin_active = is_robot_kinematics_active(state, robot)
+    start_ori = robot.orientation if robot is not None else Direction.NORTH
 
-    start_state = (start, 0)
-    g_score: dict[tuple[Position, int], float] = {start_state: 0.0}
-    came_from: dict[tuple[Position, int], tuple[Position, int]] = {}
-    # (f, h, t, pos) -> esit f'te hedefe daha yakin olani tercih et
-    open_heap: list[tuple[float, float, int, Position]] = [(h0, h0, 0, start)]
-    closed: set[tuple[Position, int]] = set()
+    start_state = (start, 0, start_ori)
+    g_score: dict[tuple[Position, int, Direction], float] = {start_state: 0.0}
+    came_from: dict[tuple[Position, int, Direction], tuple[Position, int, Direction]] = {}
+    # (f, h, t, pos, ori) -> esit f'te hedefe daha yakin olani tercih et
+    open_heap: list[tuple[float, float, int, Position, Direction]] = [(h0, h0, 0, start, start_ori)]
+    closed: set[tuple[Position, int, Direction]] = set()
     expansions = 0
 
     while open_heap:
-        _, _, t, cur = heappop(open_heap)
-        state_key = (cur, t)
+        _, _, t, cur, ori = heappop(open_heap)
+        state_key = (cur, t, ori)
         if state_key in closed:
             continue
 
@@ -158,8 +165,7 @@ def space_time_astar(
         if expansions > max_expansions:
             return None
 
-        nt = t + 1
-        if nt > effective_horizon:
+        if t + 1 > effective_horizon:
             continue
 
         g_cur = g_score[state_key]
@@ -175,31 +181,53 @@ def space_time_astar(
             candidates.append((nb, float(neighbors_dict[nb])))
 
         for nxt, base_cost in candidates:
-            nxt_key = (nxt, nt)
+            if kin_active and robot is not None:
+                arr_t, arr_ori = kinematic_step_transition(state, robot, cur, nxt, t, ori)
+            else:
+                arr_t, arr_ori = t + 1, ori
+
+            if arr_t > effective_horizon:
+                continue
+            nxt_key = (nxt, arr_t, arr_ori)
             if nxt_key in closed:
                 continue
             h_nxt = h0 if nxt == start else h_map.get(nxt, math.inf)
             if not math.isfinite(h_nxt):
                 continue
-            if nt + int(h_nxt) > effective_horizon:
+            if arr_t + int(h_nxt) > effective_horizon:
                 continue
-            if (nxt, nt) in v_cons:
+
+            # Kinematik donus/yavaslama sirasindaki ara bekleme tick'lerinin cakisma kontrolu
+            if arr_t > t + 1:
+                blocked_mid = False
+                for mid_t in range(t + 1, arr_t):
+                    if (cur, mid_t) in v_cons or not reservation_table.can_transition(
+                        cur, cur, mid_t - 1, ignore_robot=robot_id
+                    ):
+                        blocked_mid = True
+                        break
+                if blocked_mid:
+                    continue
+
+            move_t = arr_t - 1
+            if (nxt, arr_t) in v_cons:
                 continue
-            if nxt != cur and (cur, nxt, t) in e_cons:
+            if nxt != cur and (cur, nxt, move_t) in e_cons:
                 continue
-            if not reservation_table.can_transition(cur, nxt, t, ignore_robot=robot_id):
+            if not reservation_table.can_transition(cur, nxt, move_t, ignore_robot=robot_id):
                 continue
 
             move_cost = (
-                step_cost_fn(cur, nxt, t, base_cost)
+                step_cost_fn(cur, nxt, move_t, base_cost)
                 if step_cost_fn is not None
                 else base_cost
             )
-            tentative_g = g_cur + move_cost
+            hold_ticks = move_t - t
+            tentative_g = g_cur + float(hold_ticks) + move_cost
             if tentative_g < g_score.get(nxt_key, math.inf):
                 g_score[nxt_key] = tentative_g
                 came_from[nxt_key] = state_key
-                heappush(open_heap, (tentative_g + h_nxt, h_nxt, nt, nxt))
+                heappush(open_heap, (tentative_g + h_nxt, h_nxt, arr_t, nxt, arr_ori))
 
     return None
 
@@ -362,7 +390,12 @@ class PrioritizedSTAStarPlanner(BasePathPlanner):
 
             if planned is not None:
                 paths[rid] = planned
-                res_table.reserve_path(rid, planned, hold_at_end=True, start_t=0)
+                res_table.reserve_path(
+                    rid,
+                    expand_kinematic_timeline(state, robot, planned),
+                    hold_at_end=True,
+                    start_t=0,
+                )
                 if len(planned) >= 2:
                     active_desired_next.add(planned[1])
                 extra_steps = (len(planned) - 1) - (int(h0) if math.isfinite(h0) else 0)
@@ -396,7 +429,12 @@ class PrioritizedSTAStarPlanner(BasePathPlanner):
                 )
                 paths[rid] = fallback
                 # Yedek kisa yolu yalnizca mevcut pencerede rezerve et (kalici kilitleme yapma)
-                res_table.reserve_path(rid, fallback, hold_at_end=False, start_t=0)
+                res_table.reserve_path(
+                    rid,
+                    expand_kinematic_timeline(state, robot, fallback),
+                    hold_at_end=False,
+                    start_t=0,
+                )
                 if len(fallback) >= 2 and fallback[1] != cur:
                     active_desired_next.add(fallback[1])
                 events.append(

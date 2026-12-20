@@ -19,13 +19,17 @@ from src.core.models import (
 from src.mapf.common import (
     DirectedDistanceCache,
     PriorityConfig,
+    ReservationTable,
+    can_robot_move_at_tick,
     compute_priority_key,
+    direction_between,
     enforce_step_safety,
     get_hard_obstacles,
     get_station_cells,
     get_station_throat_cells,
     is_stationary_robot,
     load_mapf_yaml_section,
+    turn_steps_between,
 )
 
 
@@ -132,24 +136,35 @@ class PIBTPlanner(BasePathPlanner):
 
         assigned_next: dict[str, Position] = {}
         reserved_next: dict[Position, list[str]] = {}
+        turn_intent: dict[str, Position] = {}
 
-        # Disaridan t=1 dugum rezervasyonlari verildiyse ekle
-        if isinstance(reservations, Mapping):
-            v_ext = reservations.get("vertex")
-            if isinstance(v_ext, Mapping):
-                for key, rids in v_ext.items():
-                    if isinstance(key, tuple) and len(key) == 2 and int(key[1]) == 1:
-                        pos = key[0]
-                        if isinstance(rids, (list, tuple, set)):
-                            for ext_r in rids:
-                                reserved_next.setdefault(pos, []).append(str(ext_r))
-                        else:
-                            reserved_next.setdefault(pos, []).append(str(rids))
+        # Disaridan t=0/1 dugum ve kenar rezervasyonlari verildiyse yukle
+        ext_res: Optional[ReservationTable] = None
+        if reservations is not None:
+            ext_res = ReservationTable(
+                cell_capacities=state.warehouse.cell_capacities,
+                hard_obstacles=hard_obstacles,
+            )
+            ext_res.load_external_reservations(reservations)
 
-        # 2. Sabit (BROKEN, CHARGING, islemdeki, hedefteki) robotlari onceden kilitle
+        def _ext_occupants_at_t1(pos: Position, ignore_rid: str) -> int:
+            if ext_res is None:
+                return 0
+            in_reserved = set(reserved_next.get(pos, ()))
+            in_reserved.add(ignore_rid)
+            ext_rids: set[str] = set()
+            for er in ext_res.vertex.get((pos, 1), ()):
+                if er not in in_reserved:
+                    ext_rids.add(er)
+            for t_start, er in ext_res.permanent.get(pos, ()):
+                if 1 >= t_start and er not in in_reserved:
+                    ext_rids.add(er)
+            return len(ext_rids)
+
+        # 2. Sabit (BROKEN, CHARGING, islemdeki, hedefteki veya degraded bekleme tick'indeki) robotlari kilitle
         for rid in sorted(state.robots.keys()):
             robot = state.robots[rid]
-            if is_stationary_robot(robot, goals):
+            if is_stationary_robot(robot, goals) or not can_robot_move_at_tick(robot, state.tick):
                 cur = robot.position
                 assigned_next[rid] = cur
                 reserved_next.setdefault(cur, []).append(rid)
@@ -187,15 +202,22 @@ class PIBTPlanner(BasePathPlanner):
         inheritance_count = 0
         assignment_trail: list[tuple[str, Position]] = []
 
-        def _rollback_to(trail_checkpoint: int, event_checkpoint: int) -> None:
+        def _rollback_to(
+            trail_checkpoint: int,
+            event_checkpoint: int,
+            inheritance_checkpoint: int,
+        ) -> None:
+            nonlocal inheritance_count
             while len(assignment_trail) > trail_checkpoint:
                 r_prev, pos_prev = assignment_trail.pop()
                 if assigned_next.get(r_prev) == pos_prev:
                     del assigned_next[r_prev]
+                turn_intent.pop(r_prev, None)
                 if r_prev in reserved_next.get(pos_prev, ()):
                     reserved_next[pos_prev].remove(r_prev)
             if len(events) > event_checkpoint:
                 del events[event_checkpoint:]
+            inheritance_count = inheritance_checkpoint
 
         def _candidate_cells(rid: str, pushed: bool) -> list[Position]:
             robot = state.robots[rid]
@@ -213,14 +235,21 @@ class PIBTPlanner(BasePathPlanner):
                 if h_map is None:
                     h_map = self._distance_cache.distances_to(state, goals[rid], hard_obstacles)
                     h_maps[rid] = h_map
-                cands.sort(
-                    key=lambda pos: (
+                def _active_cand_key(pos: Position) -> tuple[float, int, int, int, Position]:
+                    t_pen = 0
+                    if state.enable_turn_penalty and pos != cur:
+                        rd = direction_between(cur, pos)
+                        if rd is not None:
+                            t_pen = turn_steps_between(robot.orientation, rd)
+                    return (
                         h_map.get(pos, math.inf),
+                        t_pen,
                         1 if (pos != cur and pos in occupied_now) else 0,
                         1 if pos == cur else 0,
                         pos,
                     )
-                )
+
+                cands.sort(key=_active_cand_key)
                 return cands
 
             # IDLE robot aday siralamasi
@@ -257,12 +286,38 @@ class PIBTPlanner(BasePathPlanner):
             pushed = parent_rid is not None
             candidates = _candidate_cells(rid, pushed=pushed)
 
+            robot = state.robots[rid]
             for v in candidates:
                 if forbidden_pos is not None and v == forbidden_pos:
                     continue
 
+                # Motor donus cezasi aktifse ve hedef yon mevcut yonden farkliysa
+                # robot bu tick'te fiziksel olarak cur'da kalip yalnizca doner
+                req_dir = (
+                    direction_between(cur, v)
+                    if (state.enable_turn_penalty and v != cur)
+                    else None
+                )
+                needs_turn = req_dir is not None and robot.orientation != req_dir
+                if needs_turn:
+                    if pushed:
+                        # Itilen robot donus gerektiriyorsa bu tick'te cur'u bosaltamaz
+                        continue
+                    cur_cap = caps.get(cur, 1)
+                    if len(reserved_next.get(cur, ())) + _ext_occupants_at_t1(cur, rid) >= cur_cap:
+                        continue
+                    assigned_next[rid] = cur
+                    reserved_next.setdefault(cur, []).append(rid)
+                    turn_intent[rid] = v
+                    assignment_trail.append((rid, cur))
+                    return True
+
                 cap = caps.get(v, 1)
-                if len(reserved_next.get(v, ())) >= cap:
+                if len(reserved_next.get(v, ())) + _ext_occupants_at_t1(v, rid) >= cap:
+                    continue
+
+                # Harici kenar rezervasyonu (swap) kontrolu
+                if v != cur and ext_res is not None and not ext_res.is_edge_free(cur, v, 0, ignore_robot=rid):
                     continue
 
                 # Kenar takasi kontrolu: v'deki atanmis bir robot cur'a gidiyorsa yasak
@@ -278,6 +333,7 @@ class PIBTPlanner(BasePathPlanner):
                 # Gecici rezervasyon yap (tam rollback icin checkpoint al)
                 trail_cp = len(assignment_trail)
                 event_cp = len(events)
+                inheritance_cp = inheritance_count
                 assigned_next[rid] = v
                 reserved_next.setdefault(v, []).append(rid)
                 assignment_trail.append((rid, v))
@@ -288,9 +344,9 @@ class PIBTPlanner(BasePathPlanner):
                     for other in occupied_now.get(v, ())
                     if other != rid and other not in assigned_next
                 ]
-                if v != cur and blockers and (len(reserved_next[v]) + len(blockers) > cap):
+                if v != cur and blockers and (len(reserved_next[v]) + _ext_occupants_at_t1(v, rid) + len(blockers) > cap):
                     if depth >= self.config.max_backtrack_depth:
-                        _rollback_to(trail_cp, event_cp)
+                        _rollback_to(trail_cp, event_cp, inheritance_cp)
                         continue
 
                     all_vacated = True
@@ -308,8 +364,8 @@ class PIBTPlanner(BasePathPlanner):
                         pushed_children.append(blocker)
 
                     if not all_vacated:
-                        # Basarisiz itme -> bu dalda yapilan tum alt-zincir atamalarini ve olaylarini geri al
-                        _rollback_to(trail_cp, event_cp)
+                        # Basarisiz itme -> bu dalda yapilan tum alt-zincir atamalarini, olaylarini ve sayacini geri al
+                        _rollback_to(trail_cp, event_cp, inheritance_cp)
                         continue
 
                     inheritance_count += len(pushed_children)
@@ -357,13 +413,15 @@ class PIBTPlanner(BasePathPlanner):
 
         self._last_inheritance_count = inheritance_count
 
-        # 6. Paths sozlugunu olustur (aktif bekleyen robotlar icin [cur, cur])
+        # 6. Paths sozlugunu olustur (donus niyeti varsa [cur, turn_target], aktif bekleyenler icin [cur, cur])
         paths: Paths = {}
         for rid, robot in state.robots.items():
             cur = robot.position
             nxt = assigned_next.get(rid, cur)
             if nxt != cur:
                 paths[rid] = [cur, nxt]
+            elif rid in turn_intent:
+                paths[rid] = [cur, turn_intent[rid]]
             elif rid in goals and goals[rid] != cur and not is_stationary_robot(robot, goals):
                 paths[rid] = [cur, cur]
             else:
@@ -381,6 +439,7 @@ class PIBTPlanner(BasePathPlanner):
                 hard_obstacles=hard_obstacles,
                 priority_order=full_priority,
                 planner_tag="PIBT",
+                external_reservations=ext_res,
             )
         )
         return paths, events

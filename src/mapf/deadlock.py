@@ -10,6 +10,7 @@ from src.core.interfaces import AssignmentTravelEstimate, BasePathPlanner, Paths
 from src.core.models import (
     CellType,
     DecisionEvent,
+    Direction,
     EventCategory,
     Order,
     Position,
@@ -20,8 +21,10 @@ from src.mapf.common import (
     DirectedDistanceCache,
     PriorityConfig,
     ReservationTable,
+    can_robot_move_at_tick,
     compute_priority_key,
     enforce_step_safety,
+    expand_kinematic_timeline,
     get_hard_obstacles,
     is_stationary_robot,
     load_mapf_yaml_section,
@@ -51,6 +54,14 @@ class DeadlockConfig:
         if self.local_ecbs_time_limit_ms <= 0.0 or not math.isfinite(self.local_ecbs_time_limit_ms):
             raise ValueError(
                 f"local_ecbs_time_limit_ms pozitif sonlu olmalidir: {self.local_ecbs_time_limit_ms}"
+            )
+        if self.local_ecbs_max_ct_nodes < 1:
+            raise ValueError(
+                f"local_ecbs_max_ct_nodes en az 1 olmalidir: {self.local_ecbs_max_ct_nodes}"
+            )
+        if self.local_ecbs_max_time_horizon < 2:
+            raise ValueError(
+                f"local_ecbs_max_time_horizon en az 2 olmalidir: {self.local_ecbs_max_time_horizon}"
             )
 
     @classmethod
@@ -261,6 +272,7 @@ class DeadlockResolver:
         self.config = config or DeadlockConfig()
         self._distance_cache = DirectedDistanceCache()
         self._recent_positions: dict[str, deque[Position]] = {}
+        self._last_orientations: dict[str, Direction] = {}
         self._stagnant_ticks: dict[str, int] = {}
         self._tracked_goals: dict[str, Position] = {}
         self._active_recovery_plans: dict[str, list[Position]] = {}
@@ -278,6 +290,9 @@ class DeadlockResolver:
         hard_obstacles: frozenset[Position],
     ) -> list[str]:
         threshold = self.config.livelock_threshold_ticks
+        hist_maxlen = max(threshold, 6)
+        w2 = max(threshold, 4)
+        w3 = max(threshold, 6)
         livelocked: list[str] = []
 
         for rid in sorted(state.robots.keys()):
@@ -290,6 +305,7 @@ class DeadlockResolver:
             ):
                 self._stagnant_ticks[rid] = 0
                 self._recent_positions.pop(rid, None)
+                self._last_orientations.pop(rid, None)
                 self._tracked_goals.pop(rid, None)
                 continue
 
@@ -297,20 +313,57 @@ class DeadlockResolver:
             if prev_goal != goal:
                 self._tracked_goals[rid] = goal
                 self._stagnant_ticks[rid] = 0
-                self._recent_positions[rid] = deque([robot.position], maxlen=threshold)
+                self._recent_positions[rid] = deque([robot.position], maxlen=hist_maxlen)
+                self._last_orientations[rid] = robot.orientation
                 continue
 
-            hist = self._recent_positions.setdefault(rid, deque(maxlen=threshold))
+            hist = self._recent_positions.setdefault(rid, deque(maxlen=hist_maxlen))
             prev_pos = hist[-1] if hist else None
+            prev_ori = self._last_orientations.get(rid)
             hist.append(robot.position)
+            self._last_orientations[rid] = robot.orientation
 
-            # Ayni hucrede kaldiysa veya son `threshold` adimda <= 2 hucre arasinda saliniyorsa
-            if prev_pos == robot.position or (len(hist) == threshold and len(set(hist)) <= 2):
-                self._stagnant_ticks[rid] = self._stagnant_ticks.get(rid, 0) + 1
+            # Motor donusu yapan veya degraded hiz boleni nedeniyle onceki tick'te bekleyen robot
+            # kinematik ilerleme/ritim icindedir; sahte duraganlik sayma
+            actively_turning = (
+                state.enable_turn_penalty
+                and prev_pos == robot.position
+                and prev_ori is not None
+                and prev_ori != robot.orientation
+            )
+            degraded_pause = (
+                robot.is_degraded
+                and prev_pos == robot.position
+                and not can_robot_move_at_tick(robot, max(0, state.tick - 1))
+            )
+
+            # 1) Ayni hucrede sabit kalma sayaci
+            if prev_pos == robot.position:
+                if not actively_turning and not degraded_pause:
+                    self._stagnant_ticks[rid] = self._stagnant_ticks.get(rid, 0) + 1
             else:
                 self._stagnant_ticks[rid] = 0
 
-            if self._stagnant_ticks[rid] >= threshold:
+            # 2) 2-hucreli salinim (w2 = max(threshold, 4) tick icinde, en az A->B->A->B gecisi)
+            oscillating = False
+            if len(hist) >= w2:
+                tail2 = list(hist)[-w2:]
+                uniq2 = set(tail2)
+                if len(uniq2) == 2 and set(tail2[-2:]) <= set(tail2[:-2]):
+                    comp2 = [p for i, p in enumerate(tail2) if i == 0 or p != tail2[i - 1]]
+                    if len(comp2) >= 4:
+                        oscillating = True
+
+            # 3) 3-hucreli dongu tespiti (w3 = max(threshold, 6) tick icinde, en az A->B->C->A->B)
+            if not oscillating and len(hist) >= w3:
+                tail3 = list(hist)[-w3:]
+                uniq3 = set(tail3)
+                if len(uniq3) == 3 and set(tail3[-3:]) <= set(tail3[:-3]):
+                    comp3 = [p for i, p in enumerate(tail3) if i == 0 or p != tail3[i - 1]]
+                    if len(comp3) >= 5:
+                        oscillating = True
+
+            if self._stagnant_ticks[rid] >= threshold or oscillating:
                 # Ulasilabilir hedefi varken ilerleyemeyen robotu LIVELOCK isaretle
                 dist = self._distance_cache.distance(state, robot.position, goal, hard_obstacles)
                 if math.isfinite(dist):
@@ -479,10 +532,18 @@ class DeadlockResolver:
                         if other_rid in sub_goals:
                             continue
                         other_p = paths.get(other_rid, [other_robot.position])
-                        if is_stationary_robot(other_robot, goals) or len(other_p) < 2:
+                        is_wait_only = len(other_p) < 2 or all(
+                            p == other_robot.position for p in other_p
+                        )
+                        if is_stationary_robot(other_robot, goals) or is_wait_only:
                             ext_res.reserve_stationary(other_rid, other_robot.position, start_t=0)
                         else:
-                            ext_res.reserve_path(other_rid, other_p, hold_at_end=False, start_t=0)
+                            ext_res.reserve_path(
+                                other_rid,
+                                expand_kinematic_timeline(state, other_robot, other_p),
+                                hold_at_end=False,
+                                start_t=0,
+                            )
 
                     sol, stats = solve_ecbs_subset(
                         state=state,
@@ -504,6 +565,7 @@ class DeadlockResolver:
                             self._active_recovery_plans[r] = list(p)
                             self._recovery_goals[r] = sub_goals[r]
                             self._stagnant_ticks[r] = 0
+                            self._recent_positions.pop(r, None)
                         recovered = True
                         events.append(
                             DecisionEvent(
@@ -558,6 +620,7 @@ class DeadlockResolver:
                         self._active_recovery_plans[yield_rid] = list(sidestep)
                         self._recovery_goals[yield_rid] = goals[yield_rid]
                         self._stagnant_ticks[yield_rid] = 0
+                        self._recent_positions.pop(yield_rid, None)
                         recovered = True
                         events.append(
                             DecisionEvent(
