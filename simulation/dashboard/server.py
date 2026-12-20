@@ -17,6 +17,8 @@ from pydantic import BaseModel, Field
 
 from simulation.factory import (
     DEFAULT_CONFIG_PATH,
+    MAPS_DIR,
+    ROOT_DIR,
     build_integrated_simulation,
     list_available_options,
 )
@@ -187,8 +189,14 @@ class LiveSimulationManager:
             )
         return active
 
-    def build_payload(self, include_static_map: bool = False) -> dict[str, Any]:
+    def build_payload(
+        self,
+        include_static_map: bool = False,
+        include_events: bool = True,
+    ) -> dict[str, Any]:
         snap = self.engine.to_snapshot(include_static_map=include_static_map)
+        if not include_events:
+            snap["events"] = []
         snap["type"] = "init" if include_static_map else "delta"
         snap["running"] = self.running
         snap["tps"] = self.tps
@@ -219,7 +227,7 @@ class LiveSimulationManager:
         dead: list[WebSocket] = []
         for ws in list(self.clients):
             try:
-                await ws.send_json(payload)
+                await asyncio.wait_for(ws.send_json(payload), timeout=2.0)
             except Exception:
                 dead.append(ws)
         for ws in dead:
@@ -227,13 +235,15 @@ class LiveSimulationManager:
 
     async def step_once(self) -> dict[str, Any]:
         async with self._lock:
+            did_step = False
             if self.engine.state.tick >= self.scenario_cfg.horizon_ticks:
                 self.running = False
             else:
-                self.engine.step()
+                await asyncio.to_thread(self.engine.step)
+                did_step = True
                 if self.engine.state.tick >= self.scenario_cfg.horizon_ticks:
                     self.running = False
-            payload = self.build_payload(include_static_map=False)
+            payload = self.build_payload(include_static_map=False, include_events=did_step)
         await self.broadcast(payload)
         return payload
 
@@ -313,7 +323,22 @@ def create_app(config_path: str | Path = DEFAULT_CONFIG_PATH) -> FastAPI:
         else:
             scen: dict[str, Any] = {}
             if req.map_path is not None:
-                scen["map_path"] = req.map_path
+                candidate = Path(req.map_path)
+                if not candidate.is_absolute():
+                    candidate = (ROOT_DIR / candidate).resolve()
+                else:
+                    candidate = candidate.resolve()
+                maps_root = MAPS_DIR.resolve()
+                try:
+                    candidate.relative_to(maps_root)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="map_path yalnizca assets/maps/ dizini icindeki YAML haritalari olabilir.",
+                    ) from exc
+                if not candidate.exists() or candidate.suffix.lower() != ".yaml":
+                    raise HTTPException(status_code=400, detail=f"Harita dosyasi bulunamadi: {req.map_path}")
+                scen["map_path"] = candidate.relative_to(ROOT_DIR.resolve()).as_posix()
             if req.num_robots is not None:
                 scen["num_robots"] = req.num_robots
             if req.seed is not None:
@@ -370,16 +395,21 @@ def create_app(config_path: str | Path = DEFAULT_CONFIG_PATH) -> FastAPI:
         action = req.action.strip().lower()
         if action == "play":
             async with manager._lock:
+                did_reset = False
                 if manager.engine.state.tick >= manager.scenario_cfg.horizon_ticks:
                     manager.reset()
+                    did_reset = True
                 manager.running = True
-                payload = manager.build_payload(include_static_map=False)
+                payload = manager.build_payload(
+                    include_static_map=did_reset,
+                    include_events=False,
+                )
             await manager.broadcast(payload)
             return payload
         if action == "pause":
             async with manager._lock:
                 manager.running = False
-                payload = manager.build_payload(include_static_map=False)
+                payload = manager.build_payload(include_static_map=False, include_events=False)
             await manager.broadcast(payload)
             return payload
         if action == "step":
@@ -387,7 +417,7 @@ def create_app(config_path: str | Path = DEFAULT_CONFIG_PATH) -> FastAPI:
         if action == "reset":
             async with manager._lock:
                 manager.reset()
-                payload = manager.build_payload(include_static_map=True)
+                payload = manager.build_payload(include_static_map=True, include_events=False)
             await manager.broadcast(payload)
             return payload
         if action == "set_speed":
@@ -395,10 +425,20 @@ def create_app(config_path: str | Path = DEFAULT_CONFIG_PATH) -> FastAPI:
                 raise HTTPException(status_code=400, detail="tps degeri zorunludur.")
             async with manager._lock:
                 manager.tps = float(req.tps)
-                payload = manager.build_payload(include_static_map=False)
+                payload = manager.build_payload(include_static_map=False, include_events=False)
             await manager.broadcast(payload)
             return payload
         raise HTTPException(status_code=400, detail=f"Bilinmeyen kontrol komutu: {action}")
+
+    def _serialize_event(ev) -> dict[str, Any]:
+        return {
+            "tick": ev.tick,
+            "category": ev.category.value,
+            "actors": list(ev.actors),
+            "reason": ev.reason,
+            "cost_delta": ev.cost_delta,
+            "metadata": dict(ev.metadata),
+        }
 
     @app.post("/api/fault/breakdown")
     async def inject_breakdown(req: BreakdownFaultRequest) -> dict[str, Any]:
@@ -409,7 +449,8 @@ def create_app(config_path: str | Path = DEFAULT_CONFIG_PATH) -> FastAPI:
                     duration_ticks=req.duration_ticks,
                     reason=req.reason,
                 )
-                payload = manager.build_payload(include_static_map=False)
+                payload = manager.build_payload(include_static_map=False, include_events=False)
+                payload["events"] = [_serialize_event(event)]
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         await manager.broadcast(payload)
@@ -425,7 +466,8 @@ def create_app(config_path: str | Path = DEFAULT_CONFIG_PATH) -> FastAPI:
                     duration_ticks=req.duration_ticks,
                     reason=req.reason,
                 )
-                payload = manager.build_payload(include_static_map=False)
+                payload = manager.build_payload(include_static_map=False, include_events=False)
+                payload["events"] = [_serialize_event(event)]
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         await manager.broadcast(payload)
@@ -443,7 +485,8 @@ def create_app(config_path: str | Path = DEFAULT_CONFIG_PATH) -> FastAPI:
                     duration_ticks=req.duration_ticks,
                     reason=req.reason,
                 )
-                payload = manager.build_payload(include_static_map=False)
+                payload = manager.build_payload(include_static_map=False, include_events=False)
+                payload["events"] = [_serialize_event(event)]
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         await manager.broadcast(payload)
@@ -455,18 +498,19 @@ def create_app(config_path: str | Path = DEFAULT_CONFIG_PATH) -> FastAPI:
             event = manager.engine.recover_fault(req.fault_id)
             if event is None:
                 raise HTTPException(status_code=404, detail=f"Aktif ariza bulunamadi: {req.fault_id}")
-            payload = manager.build_payload(include_static_map=False)
+            payload = manager.build_payload(include_static_map=False, include_events=False)
+            payload["events"] = [_serialize_event(event)]
         await manager.broadcast(payload)
         return {"event": event.reason, "state": payload}
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
         await websocket.accept()
-        manager.clients.add(websocket)
         try:
             async with manager._lock:
                 init_payload = manager.build_payload(include_static_map=True)
             await websocket.send_json(init_payload)
+            manager.clients.add(websocket)
 
             while True:
                 msg = await websocket.receive_json()

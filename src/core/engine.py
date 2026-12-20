@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 import yaml
 
 from src.core.faults import FaultInjector
@@ -82,14 +82,11 @@ class EngineConfig:
             raise ValueError("max_event_log_size en az 1 veya None olmalidir.")
 
     @classmethod
-    def from_yaml(cls, file_path: str | Path) -> EngineConfig:
-        path = Path(file_path)
-        with path.open("r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f)
-        if not isinstance(raw, dict):
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> EngineConfig:
+        if not isinstance(raw, Mapping):
             raw = {}
         sec = (raw.get("engine") or {}) if "engine" in raw else raw
-        if not isinstance(sec, dict):
+        if not isinstance(sec, Mapping):
             sec = {}
         max_log = sec.get("max_event_log_size")
         return cls(
@@ -106,6 +103,13 @@ class EngineConfig:
             battery_capacity_wh=float(sec.get("battery_capacity_wh", 500.0)),
             max_event_log_size=int(max_log) if max_log is not None else None,
         )
+
+    @classmethod
+    def from_yaml(cls, file_path: str | Path) -> EngineConfig:
+        path = Path(file_path)
+        with path.open("r", encoding="utf-8") as f:
+            raw = yaml.safe_load(f)
+        return cls.from_dict(raw)
 
 
 @dataclass
@@ -348,9 +352,11 @@ class SimulationEngine:
         duration_ticks: Optional[int] = None,
         reason: str = "",
     ) -> DecisionEvent:
-        return self._ensure_fault_injector().trigger_breakdown(
+        ev = self._ensure_fault_injector().trigger_breakdown(
             self.state, robot_id, duration_ticks=duration_ticks, reason=reason
         )
+        self._active_actions.pop(robot_id, None)
+        return ev
 
     def trigger_degraded(
         self,
@@ -452,6 +458,7 @@ class SimulationEngine:
                     old_sid = robot.target_charging_station_id
                     self._release_robot_from_stations(rid)
                     robot.target_charging_station_id = None
+                    robot.charging_target_soc = 100.0
                     robot.status = RobotStatus.IDLE
                     events.append(
                         DecisionEvent(
@@ -530,6 +537,97 @@ class SimulationEngine:
             lambda rid: rid in self._active_actions,
             self._reclaim_order,
         )
+        from src.scheduling.assignment_costs import AssignmentCosts, eligible_robots
+        from src.scheduling.architecture_modes import CoupledAllocator
+
+        state = self.state
+        events = []
+        tentative_handovers: dict[str, str] = {}
+
+        admission = self.allocation_cost_fn
+        if isinstance(self.task_allocator, CoupledAllocator):
+            def admission(robot, order, state):
+                if self.allocation_cost_fn is not None and self.allocation_cost_fn(robot, order, state) == float("inf"):
+                    return float("inf")
+                return self.task_allocator.pair_cost(
+                    robot, order, state, {**tentative_handovers, order.order_id: robot.robot_id}
+                )
+        costs = AssignmentCosts(state, admission)
+
+        def reclaim(robot, order):
+            order.status = OrderStatus.PENDING
+            order.assigned_robot_id = None
+            order.reassignment_count += 1
+            self.verifier.picked_up_verified.discard(order.order_id)
+            self._active_actions.pop(robot.robot_id, None)
+            self._release_robot_from_stations(robot.robot_id)
+            robot.active_order_id = None
+            robot.load_weight = 0.0
+            robot.remaining_action_ticks = 0
+            robot.path = [robot.position]
+            if robot.status != RobotStatus.BROKEN:
+                robot.status = RobotStatus.IDLE
+
+        requests = self.handover_policy.propose(state)
+        for request in sorted(requests, key=lambda item: (-state.orders[item.order_id].priority,
+                                                           state.orders[item.order_id].due_time, item.order_id)):
+            source, order = state.robots[request.source_robot_id], state.orders[request.order_id]
+            carrying = order.status == OrderStatus.PICKED_UP
+            if order.status not in (OrderStatus.ASSIGNED, OrderStatus.PICKED_UP):
+                continue
+            if (
+                source.status != RobotStatus.BROKEN
+                and source.robot_id in self._active_actions
+                and self._active_actions[source.robot_id][0] == "dropoff"
+            ):
+                continue
+            candidates = []
+            for robot in eligible_robots(state):
+                score = costs(robot, order)
+                if score < float("inf"):
+                    candidates.append((0, score, robot.robot_id, None))
+            if not candidates:
+                for robot in state.robots.values():
+                    incumbent = state.orders.get(robot.active_order_id)
+                    if (robot.status == RobotStatus.MOVING_TO_PICKUP and not robot.is_degraded
+                            and robot.robot_id != source.robot_id
+                            and robot.robot_id not in self._active_actions and incumbent is not None
+                            and incumbent.status == OrderStatus.ASSIGNED and incumbent.priority < order.priority):
+                        score = costs(robot, order)
+                        if score < float("inf"):
+                            candidates.append((incumbent.priority, score, robot.robot_id, incumbent))
+            if source.status != RobotStatus.BROKEN and not candidates:
+                continue
+            reclaim(source, order)
+            replacement_id, displaced_id = None, None
+            if candidates:
+                _, score, replacement_id, displaced = min(candidates)
+                replacement = state.robots[replacement_id]
+                if displaced is not None:
+                    reclaim(replacement, displaced)
+                    displaced_id = displaced.order_id
+                else:
+                    if replacement.status == RobotStatus.MOVING_TO_CHARGE or replacement.target_charging_station_id:
+                        self._release_robot_from_stations(replacement_id)
+                    replacement.target_charging_station_id = None
+                    replacement.charging_target_soc = 100.0
+                    replacement.path = [replacement.position]
+                order.status = OrderStatus.ASSIGNED
+                order.assigned_robot_id = replacement_id
+                replacement.active_order_id = order.order_id
+                replacement.status = RobotStatus.MOVING_TO_PICKUP
+                tentative_handovers[order.order_id] = replacement_id
+                events.append(DecisionEvent(state.tick, EventCategory.ALLOCATION,
+                                            [replacement_id, order.order_id], "Assigned reclaimed order",
+                                            metadata={"strategy": "handover", "score": score,
+                                                      "order_id": order.order_id, "robot_id": replacement_id}))
+            events.append(DecisionEvent(state.tick, EventCategory.FAULT_HANDOVER,
+                                        [source.robot_id, order.order_id], request.reason,
+                                        metadata={"order_id": order.order_id, "from_robot": source.robot_id,
+                                                  "to_robot": replacement_id, "displaced_order_id": displaced_id,
+                                                  "was_carrying": carrying,
+                                                  "reassignment_count": order.reassignment_count}))
+        return events
 
     def _stage_4_task_allocation(self) -> list[DecisionEvent]:
         events: list[DecisionEvent] = []
@@ -580,11 +678,7 @@ class SimulationEngine:
             o for o in self.state.orders.values()
             if o.status == OrderStatus.PENDING and o.arrival_time <= self.state.tick
         ]
-        has_broken_with_order = any(
-            r.status == RobotStatus.BROKEN and r.active_order_id is not None
-            for r in self.state.robots.values()
-        )
-        if not pending_orders and not has_broken_with_order:
+        if not pending_orders:
             return events
 
         assignments, alloc_events = self.task_allocator.allocate(
@@ -614,6 +708,7 @@ class SimulationEngine:
             order.status = OrderStatus.ASSIGNED
             robot.active_order_id = order_id
             robot.target_charging_station_id = None
+            robot.charging_target_soc = 100.0
             robot.status = RobotStatus.MOVING_TO_PICKUP
 
         return events
@@ -721,6 +816,11 @@ class SimulationEngine:
             if intents.was_charging[rid]:
                 continue
 
+            if rid in self._active_actions and (
+                robot.remaining_action_ticks <= 0 or robot.active_order_id is None
+            ):
+                self._active_actions.pop(rid, None)
+
             if rid in self._active_actions:
                 intents.did_action[rid] = True
                 continue
@@ -730,6 +830,15 @@ class SimulationEngine:
                 or (self.state.tick % max(1, robot.speed_divisor) == 0)
             )
             if len(robot.path) < 2:
+                continue
+
+            if robot.path[0] != robot.position:
+                if rid in self._replanned_this_tick:
+                    raise InvariantViolationError(
+                        f"Gecersiz rota baslangici: {rid} konum {robot.position}, "
+                        f"rota baslangici {robot.path[0]}"
+                    )
+                robot.path = [robot.position]
                 continue
 
             next_pos = robot.path[1]
@@ -830,6 +939,81 @@ class SimulationEngine:
                     )
                 )
                 changed = True
+
+            if not changed:
+                movers_by_target: dict[Position, list[str]] = {}
+                for rid, is_moving in intents.wants_move.items():
+                    if is_moving:
+                        movers_by_target.setdefault(intents.intended[rid], []).append(rid)
+                for target, movers in movers_by_target.items():
+                    cap = self.state.warehouse.cell_capacities.get(target, 1)
+                    if len(movers) <= cap:
+                        continue
+                    cached_movers = [r for r in movers if r not in self._replanned_this_tick]
+                    if not cached_movers:
+                        continue
+                    hold_rid = cached_movers[-1]
+                    hold_robot = self.state.robots[hold_rid]
+                    intents.wants_move[hold_rid] = False
+                    intents.intended[hold_rid] = hold_robot.position
+                    intents.kinematically_held.add(hold_rid)
+                    held_positions.add(hold_robot.position)
+                    stationary_positions.add(hold_robot.position)
+                    intents.waited[hold_rid] = True
+                    intents.blocked_held.add(hold_rid)
+                    blocked_held_positions.add(hold_robot.position)
+                    hold_robot.path = [hold_robot.position]
+                    events.append(
+                        DecisionEvent(
+                            tick=self.state.tick,
+                            category=EventCategory.YIELDING,
+                            actors=[hold_rid],
+                            reason=(
+                                f"{hold_rid} onbellekli rotasinda {target} hucresinde cakisma "
+                                f"riski olustugu icin bekledi ve onbellek rotasi kesildi."
+                            ),
+                        )
+                    )
+                    changed = True
+                    break
+
+            if not changed:
+                moving_rids = sorted(rid for rid, is_moving in intents.wants_move.items() if is_moving)
+                for idx, r1 in enumerate(moving_rids):
+                    p1 = self.state.robots[r1].position
+                    t1 = intents.intended[r1]
+                    for r2 in moving_rids[idx + 1 :]:
+                        p2 = self.state.robots[r2].position
+                        t2 = intents.intended[r2]
+                        if t1 == p2 and t2 == p1:
+                            if r1 in self._replanned_this_tick and r2 in self._replanned_this_tick:
+                                continue
+                            hold_rid = r2 if r2 not in self._replanned_this_tick else r1
+                            hold_robot = self.state.robots[hold_rid]
+                            intents.wants_move[hold_rid] = False
+                            intents.intended[hold_rid] = hold_robot.position
+                            intents.kinematically_held.add(hold_rid)
+                            held_positions.add(hold_robot.position)
+                            stationary_positions.add(hold_robot.position)
+                            intents.waited[hold_rid] = True
+                            intents.blocked_held.add(hold_rid)
+                            blocked_held_positions.add(hold_robot.position)
+                            hold_robot.path = [hold_robot.position]
+                            events.append(
+                                DecisionEvent(
+                                    tick=self.state.tick,
+                                    category=EventCategory.YIELDING,
+                                    actors=[hold_rid],
+                                    reason=(
+                                        f"{hold_rid} onbellekli rotasinda kenar takasi riski "
+                                        f"olustugu icin bekledi ve onbellek rotasi kesildi."
+                                    ),
+                                )
+                            )
+                            changed = True
+                            break
+                    if changed:
+                        break
         return events
 
     def _start_or_complete_action(
@@ -889,22 +1073,15 @@ class SimulationEngine:
                 self._active_actions[rid] = (action_type, rem)
             return events
 
-        # Sarj istasyonuna varis / yakin kuyruk takibi
+        # Sarj istasyonu yakin kuyruk takibi (kenetlenme _stage_6_physical_advance icinde yapilir)
         if (
             robot.status == RobotStatus.MOVING_TO_CHARGE
             and robot.target_charging_station_id is not None
         ):
-            c_station = self.state.stations[robot.target_charging_station_id]
-            if robot.position == c_station.position:
-                if rid in c_station.active_robots or not c_station.is_full:
-                    if rid not in c_station.active_robots:
-                        c_station.active_robots.append(rid)
-                    if rid in c_station.queue:
-                        c_station.queue.remove(rid)
-                    c_station.reservations.pop(rid, None)
-                    robot.status = RobotStatus.CHARGING
-            elif (
-                c_station.is_full
+            c_station = self.state.stations.get(robot.target_charging_station_id)
+            if (
+                c_station is not None
+                and c_station.is_full
                 and intents.waited[rid]
                 and _manhattan(robot.position, c_station.position) <= STATION_QUEUE_MAX_DISTANCE
                 and rid not in c_station.queue
@@ -952,32 +1129,59 @@ class SimulationEngine:
 
     def _cleanup_stale_station_queues(self) -> None:
         for sid, station in self.state.stations.items():
-            if not station.queue:
-                continue
-            valid_queue: list[str] = []
-            for rid in station.queue:
-                robot = self.state.robots.get(rid)
-                if robot is None or robot.status == RobotStatus.BROKEN:
-                    continue
-                if station.station_type == CellType.CHARGING_STATION:
-                    still_targeting = (
-                        robot.status == RobotStatus.MOVING_TO_CHARGE
-                        and robot.target_charging_station_id == sid
-                    )
-                else:
-                    order = (
-                        self.state.orders.get(robot.active_order_id)
-                        if robot.active_order_id is not None
-                        else None
-                    )
-                    still_targeting = (
-                        robot.status == RobotStatus.CARRYING
-                        and order is not None
-                        and order.target_station_id == sid
-                    )
-                if still_targeting:
-                    valid_queue.append(rid)
-            station.queue = valid_queue
+            if station.queue:
+                valid_queue: list[str] = []
+                for rid in station.queue:
+                    robot = self.state.robots.get(rid)
+                    if robot is None or robot.status == RobotStatus.BROKEN:
+                        continue
+                    if station.station_type == CellType.CHARGING_STATION:
+                        still_targeting = (
+                            robot.status == RobotStatus.MOVING_TO_CHARGE
+                            and robot.target_charging_station_id == sid
+                        )
+                    else:
+                        order = (
+                            self.state.orders.get(robot.active_order_id)
+                            if robot.active_order_id is not None
+                            else None
+                        )
+                        still_targeting = (
+                            robot.status == RobotStatus.CARRYING
+                            and order is not None
+                            and order.target_station_id == sid
+                        )
+                    if still_targeting:
+                        valid_queue.append(rid)
+                station.queue = valid_queue
+
+            if station.reservations:
+                stale_res: list[str] = []
+                for rid in station.reservations:
+                    robot = self.state.robots.get(rid)
+                    if robot is None or robot.status == RobotStatus.BROKEN:
+                        stale_res.append(rid)
+                        continue
+                    if station.station_type == CellType.CHARGING_STATION:
+                        still_reserved = (
+                            robot.status == RobotStatus.MOVING_TO_CHARGE
+                            and robot.target_charging_station_id == sid
+                        )
+                    else:
+                        order = (
+                            self.state.orders.get(robot.active_order_id)
+                            if robot.active_order_id is not None
+                            else None
+                        )
+                        still_reserved = (
+                            robot.status in (RobotStatus.MOVING_TO_PICKUP, RobotStatus.CARRYING)
+                            and order is not None
+                            and order.target_station_id == sid
+                        )
+                    if not still_reserved:
+                        stale_res.append(rid)
+                for rid in stale_res:
+                    station.reservations.pop(rid, None)
 
     def _consume_step_energy(
         self,
@@ -1006,9 +1210,11 @@ class SimulationEngine:
             default_drain=base_drain,
         )
         drain = max(0.0, float(drain))
-        robot.battery_soc = max(0.0, robot.battery_soc - drain)
-        robot.total_energy_consumed += drain
-        return drain
+        prev_soc = robot.battery_soc
+        robot.battery_soc = max(0.0, prev_soc - drain)
+        actual_drain = max(0.0, prev_soc - robot.battery_soc)
+        robot.total_energy_consumed += actual_drain
+        return actual_drain
 
     def _will_start_stationary_action(
         self,
@@ -1229,7 +1435,7 @@ class SimulationEngine:
 
         pending_events: list[DecisionEvent] = list(self._external_events)
         if isinstance(self.fault_injector, FaultInjector):
-            pending_events.extend(self.fault_injector._pending_manual_events)
+            pending_events.extend(self.fault_injector.get_pending_manual_events())
         snapshot_events = list(self._last_tick_events) + pending_events
 
         return {

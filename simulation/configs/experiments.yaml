@@ -69,9 +69,6 @@ suites:
         planner: pibt
         max_robots: 75
     allocator_methods:
-      - label: hungarian_vs_cbba__hungarian
-        allocator: hungarian
-        planner: pibt
       - label: hungarian_vs_cbba__cbba
         allocator: cbba
         planner: pibt
@@ -88,6 +85,11 @@ suites:
         allocator: hungarian
         scheduling_mode: decoupled
         planner: prioritized_st_astar
+        enable_deadlock_recovery: true
+      - label: decoupled_hungarian_congestion
+        allocator: hungarian
+        scheduling_mode: decoupled
+        planner: congestion_astar
         enable_deadlock_recovery: true
       - label: coupled_hungarian_congestion
         allocator: hungarian
@@ -142,6 +144,10 @@ suites:
       - label: static_no_handover
         enable_fault_preemption: false
         enable_deadlock_recovery: false
+        use_handover: false
+      - label: static_deadlock_only
+        enable_fault_preemption: false
+        enable_deadlock_recovery: true
         use_handover: false
       - label: dynamic_handover_deadlock
         enable_fault_preemption: true

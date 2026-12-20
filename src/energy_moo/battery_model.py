@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any, Mapping, Optional
 
 from src.core.models import RobotState
@@ -98,7 +99,7 @@ class BatteryModel:
 
     def estimate_travel_drain(
         self,
-        distance_steps: int,
+        distance_steps: int | float,
         load_weight: float = 0.0,
         estimated_turns: int = 0,
         actions: int = 0,
@@ -108,8 +109,10 @@ class BatteryModel:
         ``compute_step_drain()`` ile birebir uyumlu olmasi icin hareket, donus ve islem
         adimlarinin her biri baz elektronik tuketim (``idle_battery_drain``) dahil hesaplanir.
         """
+        if not math.isfinite(float(distance_steps)):
+            return float("inf")
         cfg = self.config
-        move_cost = distance_steps * (
+        move_cost = float(distance_steps) * (
             cfg.idle_battery_drain + cfg.step_battery_drain + cfg.load_energy_coeff * max(0.0, load_weight)
         )
         turn_cost = estimated_turns * (cfg.idle_battery_drain + cfg.turn_battery_drain)

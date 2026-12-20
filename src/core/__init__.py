@@ -1,6 +1,7 @@
 from src.core.engine import EngineConfig, SimulationEngine, TickSummary
 from src.core.faults import FaultInjector, FaultType, ScheduledFault
 from src.core.interfaces import (
+    AssignmentTravelEstimate,
     Assignments,
     AssignmentTravelEstimate,
     BaseEnergyManager,
@@ -48,6 +49,7 @@ from src.core.warehouse import (
 
 __all__ = [
     "ArrivalProfile",
+    "AssignmentTravelEstimate",
     "Assignments",
     "AssignmentTravelEstimate",
     "BaseEnergyManager",

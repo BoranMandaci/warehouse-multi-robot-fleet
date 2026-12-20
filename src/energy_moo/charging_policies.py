@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+import math
 from pathlib import Path
 from typing import Any, Mapping, Optional
 import yaml
@@ -74,6 +75,8 @@ class WarehouseEnergyManager(BaseEnergyManager):
         self.battery = BatteryModel(self.physics_cfg)
         self.chargers = ChargerManager(critical_soc_threshold=self.policy_cfg.critical_soc)
         self.moo = MOOOptimizer(MOOWeights.from_dict(config))
+        self._dist_cache_key: Optional[tuple[Any, ...]] = None
+        self._dist_cache: dict[Position, dict[Position, float]] = {}
 
     @classmethod
     def from_yaml(cls, file_path: str | Path) -> "WarehouseEnergyManager":
@@ -89,6 +92,24 @@ class WarehouseEnergyManager(BaseEnergyManager):
     def _manhattan(a: Position, b: Position) -> int:
         return abs(a[0] - b[0]) + abs(a[1] - b[1])
 
+    def _cached_distance(self, state: SimulationState, start: Position, goal: Position) -> float:
+        """Tick bazli yonlu en kisa mesafe onbellegini kullanarak hedef mesafesini dondurur."""
+        if not state.is_cell_traversable(goal):
+            return math.inf
+        adj = state.warehouse.adjacency
+        if not adj:
+            return float(self._manhattan(start, goal))
+        edge_count = sum(len(nbs) for nbs in adj.values())
+        edge_weight_sum = round(sum(float(w) for nbs in adj.values() for w in nbs.values()), 6)
+        blocked_key = frozenset(state.blocked_cells)
+        cache_key = (id(state.warehouse), state.tick, blocked_key, len(adj), edge_count, edge_weight_sum)
+        if self._dist_cache_key != cache_key:
+            self._dist_cache_key = cache_key
+            self._dist_cache.clear()
+        if start not in self._dist_cache:
+            self._dist_cache[start] = self.chargers._directed_distances(start, state)
+        return self._dist_cache[start].get(goal, math.inf)
+
     def evaluate_energy(
         self,
         robot: RobotState,
@@ -99,8 +120,13 @@ class WarehouseEnergyManager(BaseEnergyManager):
         station = state.stations.get(task.target_station_id)
         dropoff_pos = station.position if station is not None else task.rack_node
 
-        d_to_rack = self._manhattan(robot.position, task.rack_node)
-        d_to_station = self._manhattan(task.rack_node, dropoff_pos)
+        empty_dist = self._cached_distance(state, robot.position, task.rack_node)
+        loaded_dist = self._cached_distance(state, task.rack_node, dropoff_pos)
+        if not math.isfinite(empty_dist) or not math.isfinite(loaded_dist):
+            return math.inf
+
+        d_to_rack = int(math.ceil(empty_dist))
+        d_to_station = int(math.ceil(loaded_dist))
 
         # Izgara donuslerini yaklasik mesafenin %25'i olarak tahmin et
         est_turns_1 = max(1, d_to_rack // 4) if state.enable_turn_penalty and d_to_rack > 0 else 0
@@ -128,9 +154,13 @@ class WarehouseEnergyManager(BaseEnergyManager):
     ) -> float:
         """Proaktif politika icin: Gorev enerjisi + teslimat istasyonundan en yakin sarja gidis enerjisi."""
         task_drain = self.evaluate_energy(robot, task, state)
+        if not math.isfinite(task_drain):
+            return math.inf
         station = state.stations.get(task.target_station_id)
         end_pos = station.position if station is not None else task.rack_node
         d_to_charger = self.chargers.nearest_charger_distance(end_pos, state)
+        if not math.isfinite(d_to_charger):
+            return math.inf
         charger_leg = self.battery.estimate_travel_drain(distance_steps=d_to_charger, load_weight=0.0)
         return task_drain + charger_leg + self.policy_cfg.safety_margin_soc
 
@@ -157,6 +187,13 @@ class WarehouseEnergyManager(BaseEnergyManager):
         station = state.stations[order.target_station_id]
         empty = directed_distance(state, robot.position, order.rack_node)
         loaded = directed_distance(state, order.rack_node, station.position)
+        from src.scheduling.architecture_modes import EnergyQuote
+
+        station = state.stations.get(order.target_station_id)
+        if station is None:
+            return EnergyQuote(0.0, 0.0, False)
+        empty = self._cached_distance(state, robot.position, order.rack_node)
+        loaded = self._cached_distance(state, order.rack_node, station.position)
         if not isfinite(empty + loaded + travel_ticks):
             return EnergyQuote(0.0, 0.0, False)
         task_soc = (
@@ -168,6 +205,9 @@ class WarehouseEnergyManager(BaseEnergyManager):
         distances_from_station = shortest_distances(state, station.position)
         for charger in self.chargers.get_charging_stations(state):
             distance = distances_from_station.get(charger.position, inf)
+            if charger.position in state.blocked_cells:
+                continue
+            distance = self._cached_distance(state, station.position, charger.position)
             if not isfinite(distance):
                 continue
             wait = self.chargers.estimate_station_wait_ticks(charger, state)
@@ -199,8 +239,20 @@ class WarehouseEnergyManager(BaseEnergyManager):
             and o.arrival_time <= state.tick
         )
         free_charger_slots = sum(
-            max(0, st.capacity - len(st.active_robots) - len(st.reservations))
+            max(0, st.capacity - len(set(st.active_robots) | set(st.reservations)))
             for st in self.chargers.get_charging_stations(state)
+            if st.position not in state.blocked_cells
+        )
+
+        mandatory_opp_floor = max(cfg.critical_soc, cfg.reactive_low_soc + cfg.safety_margin_soc)
+        surplus_idle_robots = sum(
+            1
+            for r in state.robots.values()
+            if r.status == RobotStatus.IDLE
+            and not r.is_degraded
+            and r.active_order_id is None
+            and r.target_charging_station_id is None
+            and r.battery_soc > mandatory_opp_floor
         )
 
         # Kritik bataryali robotlara oncelik vermek icin bataryaya gore sirala
@@ -259,12 +311,16 @@ class WarehouseEnergyManager(BaseEnergyManager):
                     should_charge = True
                     target_soc = cfg.opportunistic_target_soc
                     reason = f"Dusuk batarya (%{robot.battery_soc:.1f}), hizli CC esigine (%{target_soc:.0f}) sarj."
-                # 2) Bosta, siparis kuyrugu sakin ve bos sarj slotu varsa %80 hizli bolgeye kadar firsatci sarj
+                # 2) Bosta, bekleyen siparislere yetecek fazladan saglikli robot ve bos sarj slotu varsa %80 hizli bolgeye kadar firsatci sarj
                 elif (
                     robot.status == RobotStatus.IDLE
                     and robot.battery_soc < cfg.opportunistic_trigger_soc
                     and free_charger_slots > 0
-                    and pending_orders <= max(1, free_charger_slots)
+                    and (
+                        pending_orders == 0
+                        if robot.is_degraded
+                        else surplus_idle_robots > pending_orders
+                    )
                 ):
                     should_charge = True
                     target_soc = cfg.opportunistic_target_soc
@@ -292,6 +348,13 @@ class WarehouseEnergyManager(BaseEnergyManager):
 
             if free_charger_slots > 0:
                 free_charger_slots -= 1
+            if (
+                cfg.policy == ChargingPolicyType.OPPORTUNISTIC
+                and not robot.is_degraded
+                and robot.battery_soc > mandatory_opp_floor
+                and surplus_idle_robots > 0
+            ):
+                surplus_idle_robots -= 1
 
             events.append(
                 DecisionEvent(

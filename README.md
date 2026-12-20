@@ -71,11 +71,12 @@ warehouse-multi-robot-fleet/
 │   ├── factory.py     # Rol 5: Rol 1-4 ortak YAML strateji fabrikası
 │   ├── run_live.py    # Rol 5: Canlı web simülasyon başlatıcısı
 │   └── run_experiments.py # Rol 5: Arayüzsüz paralel D1-D6 benchmark koşucusu (SQLite)
+├── scripts/           # Deney analizi (analyze_results.py), Rol 3 ve Rol 4 deney betikleri
 ├── assets/
 │   ├── maps/          # 4 parametrik depo haritası + mini_warehouse.yaml
 │   └── datasets/      # Deterministik Poisson & Burst örnek sipariş JSON veri setleri
 ├── docs/              # Mimari diyagramlar (architecture.md) ve final analiz raporu (final_report.md)
-├── results/           # Deney veritabanı (experiments.db), CSV/LaTeX tablolar ve D1-D6 grafikleri
+├── results/           # CSV/LaTeX özet tablolar, D1-D6 grafikleri (experiments.db yerel üretilir)
 ├── cv/                # Ekip üyelerinin CV dosyaları
 └── references/        # Akademik kaynakça (references.bib) ve literatür notları (literature_notes.md)
 ```
@@ -84,10 +85,10 @@ warehouse-multi-robot-fleet/
 
 ## 06. Geliştirme Araçları ve Simülasyon Ortamı
 
-- **Dil & Çekirdek:** Python 3.11+ (test edilen: `3.12.7`), `NumPy`, `SciPy`, `NetworkX`
+- **Dil & Çekirdek:** Python 3.11+ (test edilen: `3.12.7`), `NumPy`, `SciPy`, `Pandas`, `NetworkX`
 - **Optimizasyon:** `OR-Tools`, `PyMOO`
-- **Canlı Arayüz & Görselleştirme:** `FastAPI`, `Uvicorn`, `Matplotlib`, `Seaborn`
-- **Yapılandırma & Test:** `PyYAML`, `Pytest`
+- **Canlı Arayüz & Görselleştirme:** `FastAPI`, `Pydantic`, `Uvicorn`, `Matplotlib`, `Seaborn`
+- **Yapılandırma & Test:** `PyYAML`, `Pytest`, `HTTPX`
 
 Tüm sabit sürümler [requirements.txt](requirements.txt) dosyasında tanımlıdır.
 
@@ -123,11 +124,11 @@ python -m simulation.run_experiments --workers 6
 python -m scripts.analyze_results --db results/experiments.db
 ```
 
-Tek YAML yapılandırmasından uçtan uca simülasyon başlatma örneği:
+Tek YAML yapılandırmasından tüm 4 rolü bağlayarak uçtan uca simülasyon başlatma örneği:
 ```python
-from src.core import build_simulation_from_yaml
+from simulation.factory import build_integrated_simulation
 
-engine, cfg = build_simulation_from_yaml("simulation/configs/default_sim.yaml")
+engine, cfg, _ = build_integrated_simulation("simulation/configs/default_sim.yaml")
 engine.run(cfg.horizon_ticks)
 print(engine.build_kpi_summary())
 ```
@@ -152,7 +153,7 @@ maliyetleri için optimum farkı hesaplanmaz. Komut mevcut dosyanın üzerine ya
 
 - **Çekirdek Doğrulama Paketi (`src/tests/`):** Harita topolojileri (4 standart harita güçlü bağlantılılık, tek yön kuralları, geçiş cepleri), kinematik dönüş/yavaşlama, sipariş determinizmi, arıza enjeksiyonu/kurtarma, katı değişmez doğrulayıcı, çoklu-robot throughput, pencereli planlayıcı (RHCR) engel dayanıklılığı ve YAML senaryo tekrarlanabilirliği `pytest` ile doğrulanmaktadır.
 - **Standart KPI Çıktıları (`engine.build_kpi_summary()`):** `completed_orders`, `makespan`, `throughput_per_1000`, `total_tardiness`, `mean_tardiness`, `overdue_active_orders`, `uncompleted_tardiness`, `wait_ratio`, `total_distance`, `total_load_distance`, `total_energy_wh`, `energy_per_order_wh`, `jain_fairness_index`, `jain_fairness_load_distance`, `deadlock_count`, `battery_depletion_count`, `reassigned_orders`, `latency_ms` (`p50/p95/max/mean`, atama ve rota ayrımlı).
-- **D1–D6 Deney Sonuçları ve Final Raporu:** 470 çoklu-tohum (5 seed) koşumu `results/experiments.db` veritabanına kaydedilmiş; %95 güven aralıklı özet tablolar ([summary_d1_d6.csv](results/summary_d1_d6.csv), [summary_tables.tex](results/summary_tables.tex)), yayın kalitesinde D1–D6 grafikleri (`results/figures/d1..d6_*.png`) ve literatür karşılaştırmalı final analiz raporu ([docs/final_report.md](docs/final_report.md)) üretilmiştir.
+- **D1–D6 Deney Sonuçları ve Final Raporu:** 460 çoklu-tohum (5 seed) koşumu yerel `results/experiments.db` veritabanına kaydedilmiş; %95 güven aralıklı özet tablolar ([summary_d1_d6.csv](results/summary_d1_d6.csv), [summary_tables.tex](results/summary_tables.tex)), yayın kalitesinde D1–D6 grafikleri (`results/figures/d1..d6_*.png`) ve literatür karşılaştırmalı final analiz raporu ([docs/final_report.md](docs/final_report.md)) üretilmiştir.
 - **Rol 3 kesin referansı:** CSV'deki optimum, çarpışmasız MAPF rotaları veya canlı CC-CV fiziği için değil, ayrık süre ve enerji modeli için geçerlidir. Optimum kanıtlanmamışsa optimumdan sapma alanı boştur.
 
 ---

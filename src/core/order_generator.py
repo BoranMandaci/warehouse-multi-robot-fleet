@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 import numpy as np
 import yaml
 
@@ -38,6 +38,20 @@ class OrderGeneratorConfig:
     max_weight: float = 15.0         # kg
 
     def __post_init__(self) -> None:
+        if isinstance(self.profile, ArrivalProfile):
+            pass
+        elif isinstance(self.profile, str):
+            try:
+                self.profile = ArrivalProfile(self.profile.strip().lower())
+            except ValueError as exc:
+                raise ValueError(
+                    f"Gecersiz siparis varis profili: {self.profile!r}. "
+                    f"Beklenen: {[p.value for p in ArrivalProfile]}"
+                ) from exc
+        else:
+            raise ValueError(
+                f"Gecersiz siparis varis profili tipi: {type(self.profile).__name__}"
+            )
         if self.base_rate < 0.0:
             raise ValueError(f"base_rate negatif olamaz: {self.base_rate}")
         if self.burst_multiplier < 0.0:
@@ -60,18 +74,19 @@ class OrderGeneratorConfig:
             raise ValueError("Teslim suresi (slack) negatif olamaz.")
 
     @classmethod
-    def from_yaml(cls, file_path: str | Path) -> OrderGeneratorConfig:
-        path = Path(file_path)
-        with path.open("r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f)
-        if not isinstance(raw, dict):
+    def from_dict(
+        cls,
+        raw: Mapping[str, Any] | None,
+        default_seed: int = 42,
+    ) -> OrderGeneratorConfig:
+        if not isinstance(raw, Mapping):
             raw = {}
         sec = (raw.get("order_generator") or {}) if "order_generator" in raw else raw
-        if not isinstance(sec, dict):
+        if not isinstance(sec, Mapping):
             sec = {}
         return cls(
-            seed=int(sec.get("seed", 42)),
-            profile=ArrivalProfile(str(sec.get("profile", "poisson")).lower()),
+            seed=int(sec.get("seed", default_seed)),
+            profile=sec.get("profile", ArrivalProfile.POISSON),
             base_rate=float(sec.get("base_rate", 0.25)),
             burst_multiplier=float(sec.get("burst_multiplier", 3.0)),
             burst_period=int(sec.get("burst_period", 100)),
@@ -82,6 +97,13 @@ class OrderGeneratorConfig:
             min_weight=float(sec.get("min_weight", 1.0)),
             max_weight=float(sec.get("max_weight", 15.0)),
         )
+
+    @classmethod
+    def from_yaml(cls, file_path: str | Path) -> OrderGeneratorConfig:
+        path = Path(file_path)
+        with path.open("r", encoding="utf-8") as f:
+            raw = yaml.safe_load(f)
+        return cls.from_dict(raw)
 
 
 class OrderGenerator:

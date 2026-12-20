@@ -35,12 +35,15 @@ class MockTaskAllocator(BaseTaskAllocator):
         assignments: Assignments = {}
         events: list[DecisionEvent] = []
 
-        idle_robots = [
-            r for r in state.robots.values()
-            if r.status == RobotStatus.IDLE
-            and r.active_order_id is None
-            and r.target_charging_station_id is None
-        ]
+        idle_robots = sorted(
+            (
+                r for r in state.robots.values()
+                if r.status == RobotStatus.IDLE
+                and r.active_order_id is None
+                and r.target_charging_station_id is None
+            ),
+            key=lambda r: r.is_degraded,
+        )
 
         for order, robot in zip(orders, idle_robots):
             assignments[order.order_id] = robot.robot_id

@@ -51,6 +51,7 @@ class StateVerifier:
     def __init__(self) -> None:
         self.picked_up_verified: set[str] = set()
         self.completed_verified: set[str] = set()
+        self._picked_up_by: dict[str, str] = {}
 
     def verify_initial_state(self, state: SimulationState) -> None:
         """Baslangic (Tick 0) durumunda konum, kapasite, batarya siniri ve istasyon tutarliligini denetler."""
@@ -81,6 +82,7 @@ class StateVerifier:
                 )
 
         self._verify_stations(state)
+        self._verify_robot_status_and_order_links(state)
 
     def verify_tick(
         self,
@@ -95,6 +97,7 @@ class StateVerifier:
         )
         self._verify_edge_swaps(state.tick, prev_positions, curr_positions)
         self._verify_stations(state)
+        self._verify_robot_status_and_order_links(state)
         self._verify_orders(state)
 
     def _verify_robots_and_vertices(
@@ -219,6 +222,44 @@ class StateVerifier:
                         f"Tick {state.tick}: Hayalet istasyon kaydi -> {sid} icinde {rid} gecersiz."
                     )
 
+    @staticmethod
+    def _verify_robot_status_and_order_links(state: SimulationState) -> None:
+        seen_active_orders: dict[str, str] = {}
+        for rid, robot in state.robots.items():
+            if robot.status == RobotStatus.CHARGING:
+                valid_charger = any(
+                    st.station_type == CellType.CHARGING_STATION
+                    and st.position == robot.position
+                    and rid in st.active_robots
+                    for st in state.stations.values()
+                )
+                if not valid_charger:
+                    raise InvariantViolationError(
+                        f"Tick {state.tick}: CHARGING durumundaki robot gecerli bir sarj "
+                        f"istasyonunda aktif degil -> {rid} konum {robot.position}"
+                    )
+
+            oid = robot.active_order_id
+            if oid is None:
+                continue
+            if oid in seen_active_orders:
+                raise InvariantViolationError(
+                    f"Tick {state.tick}: Ayni siparis birden fazla robotta aktif -> "
+                    f"{oid} ({seen_active_orders[oid]}, {rid})"
+                )
+            seen_active_orders[oid] = rid
+            if oid in state.orders:
+                ord_obj = state.orders[oid]
+                if ord_obj.status == OrderStatus.COMPLETED:
+                    raise InvariantViolationError(
+                        f"Tick {state.tick}: Tamamlanmis siparis hala robotta aktif -> {rid} ({oid})"
+                    )
+                if ord_obj.assigned_robot_id != rid:
+                    raise InvariantViolationError(
+                        f"Tick {state.tick}: Robot-siparis atama uyusmazligi -> "
+                        f"{rid}.active_order_id={oid}, order.assigned_robot_id={ord_obj.assigned_robot_id}"
+                    )
+
     def _verify_orders(self, state: SimulationState) -> None:
         for oid, order in state.orders.items():
             if oid in self.completed_verified and order.status != OrderStatus.COMPLETED:
@@ -226,21 +267,38 @@ class StateVerifier:
                     f"Tick {state.tick}: Tamamlanmis siparis geriye alindi -> {oid} ({order.status.value})"
                 )
 
-            if order.status == OrderStatus.PICKED_UP and oid not in self.picked_up_verified:
-                rid = order.assigned_robot_id
-                if (
-                    rid is None
-                    or rid not in state.robots
-                    or state.robots[rid].position != order.rack_node
-                ):
+            if order.status in (OrderStatus.PENDING, OrderStatus.ASSIGNED):
+                self.picked_up_verified.discard(oid)
+                self._picked_up_by.pop(oid, None)
+                continue
+
+            if order.status == OrderStatus.PICKED_UP:
+                if oid not in self.picked_up_verified:
+                    rid = order.assigned_robot_id
+                    if (
+                        rid is None
+                        or rid not in state.robots
+                        or state.robots[rid].position != order.rack_node
+                    ):
+                        raise InvariantViolationError(
+                            f"Tick {state.tick}: Sahte PICKED_UP ihlali -> {oid} raf konumunda ({order.rack_node}) yuklenmedi."
+                        )
+                    self.picked_up_verified.add(oid)
+                    self._picked_up_by[oid] = rid
+                elif oid in self._picked_up_by and order.assigned_robot_id != self._picked_up_by[oid]:
                     raise InvariantViolationError(
-                        f"Tick {state.tick}: Sahte PICKED_UP ihlali -> {oid} raf konumunda ({order.rack_node}) yuklenmedi."
+                        f"Tick {state.tick}: PICKED_UP siparisi raftan yeniden alinmadan baska robota "
+                        f"devredildi -> {oid} ({self._picked_up_by[oid]} -> {order.assigned_robot_id})"
                     )
-                self.picked_up_verified.add(oid)
             elif order.status == OrderStatus.COMPLETED and oid not in self.completed_verified:
                 if oid not in self.picked_up_verified:
                     raise InvariantViolationError(
                         f"Tick {state.tick}: Siparis butunlugu ihlali -> {oid} raftan alinmadan tamamlandi."
+                    )
+                if oid in self._picked_up_by and order.assigned_robot_id != self._picked_up_by[oid]:
+                    raise InvariantViolationError(
+                        f"Tick {state.tick}: Siparis raftan alan robottan baska bir robot tarafindan "
+                        f"tamamlandi -> {oid} ({self._picked_up_by[oid]} -> {order.assigned_robot_id})"
                     )
                 if order.completion_time is None:
                     raise InvariantViolationError(

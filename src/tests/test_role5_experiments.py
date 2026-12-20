@@ -66,3 +66,13 @@ def test_analyze_results_generates_summary_and_latex(tmp_path: Path) -> None:
     assert tex_path.exists()
     assert r"\begin{table}" in tex_path.read_text(encoding="utf-8")
 
+
+def test_mean_ci95_returns_nan_for_all_null_series() -> None:
+    import math
+    import pandas as pd
+    from scripts.analyze_results import mean_ci95
+
+    m, ci = mean_ci95(pd.Series([None, None, None], dtype=float))
+    assert math.isnan(m) and math.isnan(ci)
+
+
