@@ -20,6 +20,7 @@ from src.mapf.common import (
     get_hard_obstacles,
     load_mapf_yaml_section,
     shortest_path_astar,
+    start_hop_heuristic,
 )
 from src.mapf.prioritized_st_astar import (
     PrioritizedSTAStarConfig,
@@ -233,6 +234,9 @@ class CongestionAwareSTAStarPlanner(PrioritizedSTAStarPlanner):
 
         # 1. Etap: robot.position -> order.rack_node (zaman-uzay + yogunluk cezasi)
         step_cost_fn = self._build_step_cost_fn(state, robot.robot_id, res_table)
+        hop1_map = self._distance_cache.hop_distances_to(state, order.rack_node, obstacles)
+        hop1 = start_hop_heuristic(state, robot.position, hop1_map, obstacles)
+        leg1_horizon = min(self.config.max_time_horizon, (hop1 if hop1 >= 0 else int(d1)) + 40)
         leg1_path = space_time_astar(
             state=state,
             robot_id=robot.robot_id,
@@ -241,7 +245,7 @@ class CongestionAwareSTAStarPlanner(PrioritizedSTAStarPlanner):
             reservation_table=res_table,
             distance_cache=self._distance_cache,
             hard_obstacles=obstacles,
-            max_time_horizon=min(self.config.max_time_horizon, int(d1) + 40),
+            max_time_horizon=leg1_horizon,
             max_expansions=min(self.config.max_expansions, 5000),
             require_safe_hold=False,
             step_cost_fn=step_cost_fn,

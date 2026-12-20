@@ -11,6 +11,7 @@ from src.core.interfaces import BasePathPlanner, Paths
 from src.core.models import (
     CellType,
     DecisionEvent,
+    Direction,
     EventCategory,
     Order,
     Position,
@@ -31,11 +32,17 @@ from src.mapf.common import (
     compute_path_cost,
     compute_priority_key,
     enforce_step_safety,
+    expand_kinematic_timeline,
     get_hard_obstacles,
+    get_station_cells,
+    is_robot_kinematics_active,
     is_stationary_robot,
+    kinematic_step_transition,
     load_mapf_yaml_section,
     plan_idle_yields,
+    should_reserve_idle_robot,
     start_heuristic,
+    start_hop_heuristic,
 )
 from src.mapf.prioritized_st_astar import (
     PrioritizedSTAStarConfig,
@@ -125,6 +132,10 @@ def ecbs_low_level_focal_search(
     h0 = start_heuristic(state, start, h_map, hard_obstacles)
     if not math.isfinite(h0):
         return None, math.inf
+    hop_map = distance_cache.hop_distances_to(state, goal, hard_obstacles)
+    hop0 = start_hop_heuristic(state, start, hop_map, hard_obstacles)
+    if hop0 < 0:
+        return None, math.inf
 
     min_goal_time = 0
     for c_pos, c_t in vertex_constraints:
@@ -132,13 +143,13 @@ def ecbs_low_level_focal_search(
             min_goal_time = c_t + 1
 
     if horizon_limit is not None:
-        effective_horizon = min(max_time_horizon, max(horizon_limit, int(h0), min_goal_time))
+        effective_horizon = min(max_time_horizon, max(horizon_limit, hop0, min_goal_time))
     else:
         effective_horizon = min(
             max_time_horizon,
-            max(int(h0) + 40, min_goal_time + 25),
+            max(hop0 + 40, min_goal_time + 25),
         )
-    if int(h0) > effective_horizon:
+    if hop0 > effective_horizon:
         return None, math.inf
 
     if cat_solution is not None:
@@ -146,33 +157,36 @@ def ecbs_low_level_focal_search(
     else:
         v_cat, e_cat, goal_hold_cat = {}, {}, {}
 
-    start_key = (start, 0)
-    # En iyi (g, c) degerlerini izle
-    best_cost: dict[tuple[Position, int], tuple[float, int]] = {start_key: (0.0, 0)}
-    came_from: dict[tuple[Position, int], tuple[Position, int]] = {}
-    closed: set[tuple[Position, int]] = set()
+    robot = state.robots.get(robot_id)
+    kin_active = is_robot_kinematics_active(state, robot)
+    start_ori = robot.orientation if robot is not None else Direction.NORTH
 
-    # OPEN: (f, h, t, pos, g, c)
-    open_heap: list[tuple[float, float, int, Position, float, int]] = [
-        (h0, h0, 0, start, 0.0, 0)
+    start_key = (start, 0, start_ori)
+    # En iyi (g, c) degerlerini izle
+    best_cost: dict[tuple[Position, int, Direction], tuple[float, int]] = {start_key: (0.0, 0)}
+    came_from: dict[tuple[Position, int, Direction], tuple[Position, int, Direction]] = {}
+    closed: set[tuple[Position, int, Direction]] = set()
+
+    # OPEN: (f, h, t, pos, ori, g, c)
+    open_heap: list[tuple[float, float, int, Position, Direction, float, int]] = [
+        (h0, h0, 0, start, start_ori, 0.0, 0)
     ]
-    # FOCAL: (cat_conflicts, f, h, t, pos, g)
-    focal_heap: list[tuple[int, float, float, int, Position, float]] = [
-        (0, h0, h0, 0, start, 0.0)
+    # FOCAL: (cat_conflicts, f, h, t, pos, ori, g)
+    focal_heap: list[tuple[int, float, float, int, Position, Direction, float]] = [
+        (0, h0, h0, 0, start, start_ori, 0.0)
     ]
-    # f_min guncellendiginde yeni hak kazanan dugumleri FOCAL'a tasimak icin bekleyen havuz
-    open_active: dict[tuple[Position, int], tuple[float, float, float, int]] = {
-        start_key: (h0, h0, 0.0, 0)  # (f, h, g, c)
-    }
-    in_focal: set[tuple[Position, int]] = {start_key}
+    # f_min arttiginda yeni hak kazanan dugumleri O(log |OPEN|) ile FOCAL'a tasimak icin min-heap
+    pending_focal_heap: list[tuple[float, float, int, Position, Direction, float, int]] = []
+    open_active: set[tuple[Position, int, Direction]] = {start_key}
+    in_focal: set[tuple[Position, int, Direction]] = {start_key}
 
     f_min = h0
     expansions = 0
 
     def _clean_open_top() -> Optional[float]:
         while open_heap:
-            f_val, _, t_val, pos_val, g_val, c_val = open_heap[0]
-            k = (pos_val, t_val)
+            f_val, _, t_val, pos_val, ori_val, g_val, c_val = open_heap[0]
+            k = (pos_val, t_val, ori_val)
             if k in closed:
                 heappop(open_heap)
                 continue
@@ -183,6 +197,18 @@ def ecbs_low_level_focal_search(
             return f_val
         return None
 
+    def _promote_to_focal(limit_val: float) -> None:
+        while pending_focal_heap and pending_focal_heap[0][0] <= limit_val:
+            f_val, h_val, t_val, pos_val, ori_val, g_val, c_val = heappop(pending_focal_heap)
+            k = (pos_val, t_val, ori_val)
+            if k in closed or k in in_focal:
+                continue
+            cur_best = best_cost.get(k)
+            if cur_best is None or (g_val, c_val) != cur_best:
+                continue
+            in_focal.add(k)
+            heappush(focal_heap, (c_val, f_val, h_val, t_val, pos_val, ori_val, g_val))
+
     while open_active:
         # 1. Guncel f_min degerini OPEN tepe elemanindan al
         new_f_min = _clean_open_top()
@@ -190,40 +216,32 @@ def ecbs_low_level_focal_search(
             break
         if new_f_min > f_min + 1e-12:
             f_min = new_f_min
-            limit = suboptimality_w * f_min + 1e-12
-            for k, (f_val, h_val, g_val, c_val) in open_active.items():
-                if k not in in_focal and f_val <= limit:
-                    in_focal.add(k)
-                    heappush(focal_heap, (c_val, f_val, h_val, k[1], k[0], g_val))
+            _promote_to_focal(suboptimality_w * f_min + 1e-12)
 
         # 2. FOCAL'dan gecerli en az catismali dugumu cek
         popped = None
         while focal_heap:
-            c_val, f_val, h_val, t, cur, g_val = heappop(focal_heap)
-            k = (cur, t)
+            c_val, f_val, h_val, t, cur, ori, g_val = heappop(focal_heap)
+            k = (cur, t, ori)
             if k in closed:
                 continue
             cur_best = best_cost.get(k)
             if cur_best is None or (g_val, c_val) != cur_best:
                 continue
-            popped = (c_val, f_val, h_val, t, cur, g_val)
+            popped = (c_val, f_val, h_val, t, cur, ori, g_val)
             break
 
         if popped is None:
             # FOCAL bossa siniri guncellemek icin OPEN'i temizle
             f_min = new_f_min
-            limit = suboptimality_w * f_min + 1e-12
-            for k, (f_val, h_val, g_val, c_val) in open_active.items():
-                if k not in in_focal and f_val <= limit:
-                    in_focal.add(k)
-                    heappush(focal_heap, (c_val, f_val, h_val, k[1], k[0], g_val))
+            _promote_to_focal(suboptimality_w * f_min + 1e-12)
             if not focal_heap:
                 break
             continue
 
-        cur_c, _, _, t, cur, g_cur = popped
-        state_key = (cur, t)
-        open_active.pop(state_key, None)
+        cur_c, _, _, t, cur, ori, g_cur = popped
+        state_key = (cur, t, ori)
+        open_active.discard(state_key)
         in_focal.discard(state_key)
 
         if cur == goal and t >= min_goal_time:
@@ -241,8 +259,7 @@ def ecbs_low_level_focal_search(
         if expansions > max_expansions:
             return None, math.inf
 
-        nt = t + 1
-        if nt > effective_horizon:
+        if t + 1 > effective_horizon:
             continue
 
         neighbors_dict = state.warehouse.adjacency.get(cur, {})
@@ -254,40 +271,74 @@ def ecbs_low_level_focal_search(
 
         limit = suboptimality_w * f_min + 1e-12
         for nxt, step_cost in candidates:
-            nxt_key = (nxt, nt)
-            if nxt_key in closed:
+            if kin_active and robot is not None:
+                arr_t, arr_ori = kinematic_step_transition(state, robot, cur, nxt, t, ori)
+            else:
+                arr_t, arr_ori = t + 1, ori
+
+            if arr_t > effective_horizon:
                 continue
+            nxt_key = (nxt, arr_t, arr_ori)
             h_nxt = h0 if nxt == start else h_map.get(nxt, math.inf)
             if not math.isfinite(h_nxt):
                 continue
-            if nt + int(h_nxt) > effective_horizon:
-                continue
-            if (nxt, nt) in vertex_constraints:
-                continue
-            if nxt != cur and (cur, nxt, t) in edge_constraints:
-                continue
-            if not stationary_res.can_transition(cur, nxt, t, ignore_robot=robot_id):
+            hop_nxt = hop0 if nxt == start else hop_map.get(nxt)
+            if hop_nxt is None or arr_t + hop_nxt > effective_horizon:
                 continue
 
-            tentative_g = g_cur + step_cost
-            step_cat = count_transition_cat_conflicts(
-                cur, nxt, t, v_cat, e_cat, goal_hold_cat
+            mid_cat = 0
+            if arr_t > t + 1:
+                blocked_mid = False
+                for mid_t in range(t + 1, arr_t):
+                    if (cur, mid_t) in vertex_constraints or not stationary_res.can_transition(
+                        cur, cur, mid_t - 1, ignore_robot=robot_id
+                    ):
+                        blocked_mid = True
+                        break
+                    mid_cat += count_transition_cat_conflicts(
+                        cur, cur, mid_t - 1, v_cat, e_cat, goal_hold_cat
+                    )
+                if blocked_mid:
+                    continue
+
+            move_t = arr_t - 1
+            if (nxt, arr_t) in vertex_constraints:
+                continue
+            if nxt != cur and (cur, nxt, move_t) in edge_constraints:
+                continue
+            if not stationary_res.can_transition(cur, nxt, move_t, ignore_robot=robot_id):
+                continue
+
+            hold_ticks = move_t - t
+            tentative_g = g_cur + float(hold_ticks) + step_cost
+            step_cat = mid_cat + count_transition_cat_conflicts(
+                cur, nxt, move_t, v_cat, e_cat, goal_hold_cat
             )
             tentative_c = cur_c + step_cat
             prev = best_cost.get(nxt_key)
 
-            if prev is None or (
-                tentative_g < prev[0] - 1e-12
-                or (abs(tentative_g - prev[0]) <= 1e-12 and tentative_c < prev[1])
-            ):
+            strictly_better_g = prev is None or tentative_g < prev[0] - 1e-12
+            better_tie_while_open = (
+                prev is not None
+                and nxt_key not in closed
+                and abs(tentative_g - prev[0]) <= 1e-12
+                and tentative_c < prev[1]
+            )
+            if strictly_better_g or better_tie_while_open:
+                if nxt_key in closed:
+                    # Focal Search yeniden acma (re-opening): daha dusuk g geldiginde LB <= OPT korunur
+                    closed.discard(nxt_key)
+                    in_focal.discard(nxt_key)
                 f_nxt = tentative_g + h_nxt
                 best_cost[nxt_key] = (tentative_g, tentative_c)
                 came_from[nxt_key] = state_key
-                open_active[nxt_key] = (f_nxt, h_nxt, tentative_g, tentative_c)
-                heappush(open_heap, (f_nxt, h_nxt, nt, nxt, tentative_g, tentative_c))
+                open_active.add(nxt_key)
+                heappush(open_heap, (f_nxt, h_nxt, arr_t, nxt, arr_ori, tentative_g, tentative_c))
                 if f_nxt <= limit:
                     in_focal.add(nxt_key)
-                    heappush(focal_heap, (tentative_c, f_nxt, h_nxt, nt, nxt, tentative_g))
+                    heappush(focal_heap, (tentative_c, f_nxt, h_nxt, arr_t, nxt, arr_ori, tentative_g))
+                else:
+                    heappush(pending_focal_heap, (f_nxt, h_nxt, arr_t, nxt, arr_ori, tentative_g, tentative_c))
 
     return None, math.inf
 
@@ -295,9 +346,10 @@ def ecbs_low_level_focal_search(
 @dataclass
 class _ECBSNode:
     node_id: int
-    vertex_constraints: dict[str, set[tuple[Position, int]]]
-    edge_constraints: dict[str, set[tuple[Position, Position, int]]]
+    vertex_constraints: dict[str, frozenset[tuple[Position, int]]]
+    edge_constraints: dict[str, frozenset[tuple[Position, Position, int]]]
     solution: dict[str, list[Position]]
+    timelines: dict[str, list[Position]]
     lower_bounds: dict[str, float]
     cost: float
     lb: float
@@ -330,9 +382,10 @@ def solve_ecbs_subset(
         return {}, stats
 
     root_sol: dict[str, list[Position]] = {}
+    root_timelines: dict[str, list[Position]] = {}
     root_lbs: dict[str, float] = {}
-    root_vcons: dict[str, set[tuple[Position, int]]] = {r: set() for r in rids}
-    root_econs: dict[str, set[tuple[Position, Position, int]]] = {r: set() for r in rids}
+    root_vcons: dict[str, frozenset[tuple[Position, int]]] = {r: frozenset() for r in rids}
+    root_econs: dict[str, frozenset[tuple[Position, Position, int]]] = {r: frozenset() for r in rids}
 
     for rid in rids:
         p, lb_i = ecbs_low_level_focal_search(
@@ -348,25 +401,27 @@ def solve_ecbs_subset(
             suboptimality_w=suboptimality_w,
             max_time_horizon=max_time_horizon,
             max_expansions=low_level_max_expansions,
-            cat_solution=root_sol,
+            cat_solution=root_timelines,
             horizon_limit=horizon_limit,
         )
         if p is None:
             stats.solve_time_ms = (time.perf_counter() - t0) * 1000.0
             return None, stats
         root_sol[rid] = p
+        root_timelines[rid] = expand_kinematic_timeline(state, state.robots[rid], p)
         root_lbs[rid] = lb_i
 
-    root_cost = float(sum(compute_path_cost(state.warehouse, p) for p in root_sol.values()))
+    root_cost = float(sum(compute_path_cost(state.warehouse, tl) for tl in root_timelines.values()))
     root_lb = float(sum(root_lbs.values()))
     root_conflicts = find_all_conflicts(
-        root_sol, state.warehouse.cell_capacities, horizon_limit=horizon_limit
+        root_timelines, state.warehouse.cell_capacities, horizon_limit=horizon_limit
     )
     root = _ECBSNode(
         node_id=0,
         vertex_constraints=root_vcons,
         edge_constraints=root_econs,
         solution=root_sol,
+        timelines=root_timelines,
         lower_bounds=root_lbs,
         cost=root_cost,
         lb=root_lb,
@@ -377,6 +432,7 @@ def solve_ecbs_subset(
     open_nodes: dict[int, _ECBSNode] = {0: root}
     open_heap: list[tuple[float, float, int]] = [(root.lb, root.cost, 0)]
     focal_heap: list[tuple[int, float, int]] = [(len(root.conflicts), root.cost, 0)]
+    pending_focal_heap: list[tuple[float, int]] = []
     in_focal: set[int] = {0}
     lb_min = root.lb
 
@@ -392,6 +448,15 @@ def solve_ecbs_subset(
             return lb_val
         return None
 
+    def _promote_ct_to_focal(limit_val: float) -> None:
+        while pending_focal_heap and pending_focal_heap[0][0] <= limit_val:
+            _, nid = heappop(pending_focal_heap)
+            nd = open_nodes.get(nid)
+            if nd is None or nid in in_focal:
+                continue
+            in_focal.add(nid)
+            heappush(focal_heap, (len(nd.conflicts), nd.cost, nid))
+
     while open_nodes:
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         if elapsed_ms > time_limit_ms or expanded >= max_ct_nodes:
@@ -406,11 +471,7 @@ def solve_ecbs_subset(
             break
         if new_lb_min > lb_min + 1e-12:
             lb_min = new_lb_min
-            limit = suboptimality_w * lb_min + 1e-12
-            for nid, nd in open_nodes.items():
-                if nid not in in_focal and nd.cost <= limit:
-                    in_focal.add(nid)
-                    heappush(focal_heap, (len(nd.conflicts), nd.cost, nid))
+            _promote_ct_to_focal(suboptimality_w * lb_min + 1e-12)
 
         node: Optional[_ECBSNode] = None
         while focal_heap:
@@ -423,16 +484,19 @@ def solve_ecbs_subset(
         if node is None:
             # FOCAL bos kaldiysa yeni lb_min ile doldur
             lb_min = new_lb_min
-            limit = suboptimality_w * lb_min + 1e-12
-            for nid, nd in open_nodes.items():
-                if nid not in in_focal and nd.cost <= limit:
-                    in_focal.add(nid)
-                    heappush(focal_heap, (len(nd.conflicts), nd.cost, nid))
+            _promote_ct_to_focal(suboptimality_w * lb_min + 1e-12)
             if not focal_heap:
                 # Sayisal yuvarlama ihtimaline karsi en kucuk maliyetli OPEN dugumunu al
-                best_nid = min(open_nodes, key=lambda i: (open_nodes[i].cost, i))
-                node = open_nodes.pop(best_nid)
-                in_focal.discard(best_nid)
+                while pending_focal_heap:
+                    _, cand_nid = heappop(pending_focal_heap)
+                    if cand_nid in open_nodes:
+                        node = open_nodes.pop(cand_nid)
+                        in_focal.discard(cand_nid)
+                        break
+                if node is None:
+                    best_nid = min(open_nodes, key=lambda i: (open_nodes[i].cost, i))
+                    node = open_nodes.pop(best_nid)
+                    in_focal.discard(best_nid)
             else:
                 continue
 
@@ -451,9 +515,10 @@ def solve_ecbs_subset(
             tuple[str, Optional[tuple[Position, int]], Optional[tuple[Position, Position, int]]]
         ]
         if conflict.kind == "vertex":
+            branch_agents = conflict.agents if conflict.agents else (conflict.robot_a, conflict.robot_b)
             branches = [
-                (conflict.robot_a, (conflict.pos_a, conflict.time), None),
-                (conflict.robot_b, (conflict.pos_b, conflict.time), None),
+                (rid, (conflict.pos_a, conflict.time), None)
+                for rid in branch_agents
             ]
         else:
             branches = [
@@ -463,12 +528,16 @@ def solve_ecbs_subset(
 
         limit = suboptimality_w * lb_min + 1e-12
         for target_rid, v_con, e_con in branches:
-            child_vcons = {r: set(s) for r, s in node.vertex_constraints.items()}
-            child_econs = {r: set(s) for r, s in node.edge_constraints.items()}
             if v_con is not None:
-                child_vcons[target_rid].add(v_con)
+                child_vcons = dict(node.vertex_constraints)
+                child_vcons[target_rid] = node.vertex_constraints[target_rid] | {v_con}
+            else:
+                child_vcons = node.vertex_constraints
             if e_con is not None:
-                child_econs[target_rid].add(e_con)
+                child_econs = dict(node.edge_constraints)
+                child_econs[target_rid] = node.edge_constraints[target_rid] | {e_con}
+            else:
+                child_econs = node.edge_constraints
 
             new_path, new_lb_i = ecbs_low_level_focal_search(
                 state=state,
@@ -483,7 +552,7 @@ def solve_ecbs_subset(
                 suboptimality_w=suboptimality_w,
                 max_time_horizon=max_time_horizon,
                 max_expansions=low_level_max_expansions,
-                cat_solution=node.solution,
+                cat_solution=node.timelines,
                 horizon_limit=horizon_limit,
             )
             if new_path is None:
@@ -491,18 +560,25 @@ def solve_ecbs_subset(
 
             child_sol = dict(node.solution)
             child_sol[target_rid] = new_path
+            child_timelines = dict(node.timelines)
+            child_timelines[target_rid] = expand_kinematic_timeline(
+                state, state.robots[target_rid], new_path
+            )
             child_lbs = dict(node.lower_bounds)
             child_lbs[target_rid] = max(new_lb_i, node.lower_bounds[target_rid])
-            child_cost = float(sum(compute_path_cost(state.warehouse, p) for p in child_sol.values()))
+            child_cost = float(
+                sum(compute_path_cost(state.warehouse, tl) for tl in child_timelines.values())
+            )
             child_lb = float(sum(child_lbs.values()))
             child_conflicts = find_all_conflicts(
-                child_sol, state.warehouse.cell_capacities, horizon_limit=horizon_limit
+                child_timelines, state.warehouse.cell_capacities, horizon_limit=horizon_limit
             )
             child = _ECBSNode(
                 node_id=next_id,
                 vertex_constraints=child_vcons,
                 edge_constraints=child_econs,
                 solution=child_sol,
+                timelines=child_timelines,
                 lower_bounds=child_lbs,
                 cost=child_cost,
                 lb=child_lb,
@@ -513,6 +589,8 @@ def solve_ecbs_subset(
             if child.cost <= limit:
                 in_focal.add(next_id)
                 heappush(focal_heap, (len(child.conflicts), child.cost, next_id))
+            else:
+                heappush(pending_focal_heap, (child.cost, next_id))
             next_id += 1
 
     stats.ct_nodes_expanded = expanded
@@ -627,9 +705,18 @@ class ECBSPlanner(BasePathPlanner):
         )
         stationary_res.load_external_reservations(reservations)
 
+        station_cells = get_station_cells(state)
+        goal_positions = set(goals.values())
         for rid in sorted(state.robots.keys()):
             robot = state.robots[rid]
-            if is_stationary_robot(robot, goals):
+            if is_stationary_robot(robot, goals) or should_reserve_idle_robot(
+                state,
+                robot,
+                goals,
+                hard_obstacles,
+                station_cells=station_cells,
+                goal_positions=goal_positions,
+            ):
                 paths[rid] = [robot.position]
                 stationary_res.reserve_stationary(rid, robot.position, start_t=0)
 
@@ -687,7 +774,12 @@ class ECBSPlanner(BasePathPlanner):
 
         for rid, path in sol.items():
             paths[rid] = path
-            combined_res.reserve_path(rid, path, hold_at_end=True, start_t=0)
+            combined_res.reserve_path(
+                rid,
+                expand_kinematic_timeline(state, state.robots[rid], path),
+                hold_at_end=True,
+                start_t=0,
+            )
             if len(path) >= 2:
                 active_desired_next.add(path[1])
 
@@ -726,7 +818,12 @@ class ECBSPlanner(BasePathPlanner):
                 hard_obstacles=hard_obstacles,
             )
             paths[rid] = fb
-            combined_res.reserve_path(rid, fb, hold_at_end=False, start_t=0)
+            combined_res.reserve_path(
+                rid,
+                expand_kinematic_timeline(state, state.robots[rid], fb),
+                hold_at_end=False,
+                start_t=0,
+            )
             if len(fb) >= 2 and fb[1] != cur:
                 active_desired_next.add(fb[1])
 
