@@ -32,11 +32,13 @@ from src.mapf.common import (
     enforce_step_safety,
     expand_kinematic_timeline,
     get_hard_obstacles,
+    get_station_cells,
     is_robot_kinematics_active,
     is_stationary_robot,
     kinematic_step_transition,
     load_mapf_yaml_section,
     plan_idle_yields,
+    should_reserve_idle_robot,
     simulate_kinematic_trace,
     start_heuristic,
 )
@@ -279,8 +281,6 @@ def windowed_space_time_astar(
             if arr_t > window_w:
                 continue
             nxt_key = (nxt, arr_t, arr_ori)
-            if nxt_key in closed:
-                continue
             h_nxt = h0 if nxt == start else h_map.get(nxt, math.inf)
             if not math.isfinite(h_nxt):
                 continue
@@ -321,10 +321,17 @@ def windowed_space_time_astar(
             tentative_c = cur_c + step_cat
             prev = best_cost.get(nxt_key)
 
-            if prev is None or (
-                tentative_g < prev[0] - 1e-12
-                or (abs(tentative_g - prev[0]) <= 1e-12 and tentative_c < prev[1])
-            ):
+            strictly_better_g = prev is None or tentative_g < prev[0] - 1e-12
+            better_tie_while_open = (
+                prev is not None
+                and nxt_key not in closed
+                and abs(tentative_g - prev[0]) <= 1e-12
+                and tentative_c < prev[1]
+            )
+            if strictly_better_g or better_tie_while_open:
+                if nxt_key in closed:
+                    closed.discard(nxt_key)
+                    in_focal.discard(nxt_key)
                 f_nxt = tentative_g + h_nxt
                 best_cost[nxt_key] = (tentative_g, tentative_c)
                 came_from[nxt_key] = state_key
@@ -666,17 +673,19 @@ class RHCRPlanner(BasePathPlanner):
                 return node.solution
 
             conflict = node.conflicts[0]
-            branches = (
-                [
-                    (conflict.robot_a, (conflict.pos_a, conflict.time), None),
-                    (conflict.robot_b, (conflict.pos_b, conflict.time), None),
+            if conflict.kind == "vertex":
+                branch_agents = (
+                    conflict.agents if conflict.agents else (conflict.robot_a, conflict.robot_b)
+                )
+                branches = [
+                    (rid, (conflict.pos_a, conflict.time), None)
+                    for rid in branch_agents
                 ]
-                if conflict.kind == "vertex"
-                else [
+            else:
+                branches = [
                     (conflict.robot_a, None, (conflict.pos_a, conflict.pos_b, conflict.time)),
                     (conflict.robot_b, None, (conflict.pos_b, conflict.pos_a, conflict.time)),
                 ]
-            )
             lim = sub_w * lb_min + 1e-12
             for target_rid, v_con, e_con in branches:
                 if v_con is not None:
@@ -825,9 +834,18 @@ class RHCRPlanner(BasePathPlanner):
         )
         stationary_res.load_external_reservations(reservations)
 
+        station_cells = get_station_cells(state)
+        goal_positions = set(goals.values())
         for rid in sorted(state.robots.keys()):
             robot = state.robots[rid]
-            if is_stationary_robot(robot, goals):
+            if is_stationary_robot(robot, goals) or should_reserve_idle_robot(
+                state,
+                robot,
+                goals,
+                hard_obstacles,
+                station_cells=station_cells,
+                goal_positions=goal_positions,
+            ):
                 paths[rid] = [robot.position]
                 stationary_res.reserve_stationary(rid, robot.position, start_t=0)
 
@@ -864,13 +882,19 @@ class RHCRPlanner(BasePathPlanner):
                         hard_obstacles=hard_obstacles,
                     )
                     comb_res.load_external_reservations(stationary_res)
+                    w_hor = self.config.window_w
                     for rid, p in ecbs_sol.items():
+                        tl = expand_kinematic_timeline(state, state.robots[rid], p)
                         comb_res.reserve_path(
                             rid,
-                            expand_kinematic_timeline(state, state.robots[rid], p),
+                            tl,
                             hold_at_end=False,
                             start_t=0,
                         )
+                        g_rid = ecbs_goals.get(rid)
+                        if g_rid is not None and p and p[-1] == g_rid:
+                            for tt in range(len(tl), w_hor + 1):
+                                comb_res._add_vertex(g_rid, tt, rid)
                     queued_paths = self._solve_windowed_prioritized(
                         state, queued_rids, goals, comb_res, hard_obstacles
                     )

@@ -283,16 +283,90 @@ class DeadlockResolver:
     def last_detection(self) -> Optional[DeadlockDetectionResult]:
         return self._last_detection
 
+    @staticmethod
+    def _get_full_station_positions(
+        state: SimulationState,
+        goals: Mapping[str, Position],
+    ) -> set[Position]:
+        """Kapasitesi dolu veya sabit/sarjdaki robotlarla dolu istasyon konumlarini dondurur."""
+        stationary_counts: dict[Position, int] = {}
+        for r in state.robots.values():
+            if is_stationary_robot(r, goals):
+                stationary_counts[r.position] = stationary_counts.get(r.position, 0) + 1
+
+        full_stations: set[Position] = set()
+        for st in state.stations.values():
+            if st.station_type not in (CellType.CHARGING_STATION, CellType.PICKING_STATION):
+                continue
+            cap = min(
+                max(1, st.capacity),
+                max(1, state.warehouse.cell_capacities.get(st.position, 1)),
+            )
+            if st.is_full or stationary_counts.get(st.position, 0) >= cap:
+                full_stations.add(st.position)
+
+        for pos, ctype in state.warehouse.cells.items():
+            if ctype in (CellType.CHARGING_STATION, CellType.PICKING_STATION):
+                cap = max(1, state.warehouse.cell_capacities.get(pos, 1))
+                if stationary_counts.get(pos, 0) >= cap:
+                    full_stations.add(pos)
+
+        return full_stations
+
+    @staticmethod
+    def _is_waiting_in_station_queue(
+        state: SimulationState,
+        rid: str,
+        goal: Position,
+        goals: Mapping[str, Position],
+        full_stations: set[Position],
+        wfg: Optional[Mapping[str, list[str]]],
+        cycle_members: set[str],
+    ) -> bool:
+        """Dolu bir sarj/toplama istasyonu onunde mesru kuyrukta bekleyen robotu tanir."""
+        if goal not in full_stations or rid in cycle_members:
+            return False
+
+        robot = state.robots[rid]
+        # 1) Dolu istasyonun hemen bitisiginde sira bekliyor
+        if goal in state.warehouse.adjacency.get(robot.position, {}):
+            return True
+
+        # 2) Ayni dolu istasyonu bekleyen bir kuyruk zincirinin arkasinda bekliyor (dongusuz)
+        if wfg:
+            stack = list(wfg.get(rid, ()))
+            visited: set[str] = {rid}
+            while stack:
+                blocker_id = stack.pop()
+                if blocker_id in visited or blocker_id not in state.robots:
+                    continue
+                visited.add(blocker_id)
+                blocker = state.robots[blocker_id]
+                if blocker.position == goal and is_stationary_robot(blocker, goals):
+                    return True
+                if goals.get(blocker_id) == goal and blocker_id not in cycle_members:
+                    if goal in state.warehouse.adjacency.get(blocker.position, {}):
+                        return True
+                    stack.extend(wfg.get(blocker_id, ()))
+
+        return False
+
     def _update_livelock_tracking(
         self,
         state: SimulationState,
         goals: Mapping[str, Position],
         hard_obstacles: frozenset[Position],
+        wfg: Optional[Mapping[str, list[str]]] = None,
+        cycles: Optional[list[list[str]]] = None,
     ) -> list[str]:
         threshold = self.config.livelock_threshold_ticks
         hist_maxlen = max(threshold, 6)
         w2 = max(threshold, 4)
         w3 = max(threshold, 6)
+        full_stations = self._get_full_station_positions(state, goals)
+        cycle_members: set[str] = {
+            member for cyc in (cycles or ()) for member in cyc
+        }
         livelocked: list[str] = []
 
         for rid in sorted(state.robots.keys()):
@@ -302,6 +376,9 @@ class DeadlockResolver:
                 goal is None
                 or is_stationary_robot(robot, goals)
                 or robot.position == goal
+                or self._is_waiting_in_station_queue(
+                    state, rid, goal, goals, full_stations, wfg, cycle_members
+                )
             ):
                 self._stagnant_ticks[rid] = 0
                 self._recent_positions.pop(rid, None)
@@ -433,7 +510,9 @@ class DeadlockResolver:
             state, goals, paths, self._distance_cache, hard_obstacles
         )
         cycles = find_wait_for_cycles(wfg)
-        livelocked = self._update_livelock_tracking(state, goals, hard_obstacles)
+        livelocked = self._update_livelock_tracking(
+            state, goals, hard_obstacles, wfg=wfg, cycles=cycles
+        )
 
         detection = DeadlockDetectionResult(
             wait_for_graph=wfg,

@@ -25,12 +25,15 @@ from src.mapf.common import (
     enforce_step_safety,
     expand_kinematic_timeline,
     get_hard_obstacles,
+    get_station_cells,
     is_robot_kinematics_active,
     is_stationary_robot,
     kinematic_step_transition,
     load_mapf_yaml_section,
     plan_idle_yields,
+    should_reserve_idle_robot,
     start_heuristic,
+    start_hop_heuristic,
 )
 
 StepCostFn = Callable[[Position, Position, int, float], float]
@@ -108,6 +111,10 @@ def space_time_astar(
     h0 = start_heuristic(state, start, h_map, hard_obstacles)
     if not math.isfinite(h0):
         return None
+    hop_map = distance_cache.hop_distances_to(state, goal, hard_obstacles)
+    hop0 = start_hop_heuristic(state, start, hop_map, hard_obstacles)
+    if hop0 < 0:
+        return None
 
     # Hedef hucre kalici olarak baska robotlarca doluysa (or. dolu sarj/hazirlama istasyonu)
     # sonsuz arama yapmadan yaklasma politikasina dus
@@ -115,12 +122,12 @@ def space_time_astar(
         return None
 
     effective_horizon = max(
-        min(max_time_horizon, max(int(h0) + 40, reservation_table.max_reserved_t + 25)),
+        min(max_time_horizon, max(hop0 + 40, reservation_table.max_reserved_t + 25)),
         min(max_time_horizon, min_goal_time + 10),
     )
-    if int(h0) > effective_horizon:
-        effective_horizon = min(max_time_horizon, int(h0) + 10)
-    if int(h0) > effective_horizon:
+    if hop0 > effective_horizon:
+        effective_horizon = min(max_time_horizon, hop0 + 10)
+    if hop0 > effective_horizon:
         return None
 
     v_cons = vertex_constraints or set()
@@ -194,7 +201,8 @@ def space_time_astar(
             h_nxt = h0 if nxt == start else h_map.get(nxt, math.inf)
             if not math.isfinite(h_nxt):
                 continue
-            if arr_t + int(h_nxt) > effective_horizon:
+            hop_nxt = hop0 if nxt == start else hop_map.get(nxt)
+            if hop_nxt is None or arr_t + hop_nxt > effective_horizon:
                 continue
 
             # Kinematik donus/yavaslama sirasindaki ara bekleme tick'lerinin cakisma kontrolu
@@ -340,10 +348,19 @@ class PrioritizedSTAStarPlanner(BasePathPlanner):
         )
         res_table.load_external_reservations(reservations)
 
-        # 1. Sabit (BROKEN, CHARGING, islemdeki, hedefteki) robotlari kalici rezerve et
+        # 1. Sabit (BROKEN, CHARGING, islemdeki, hedefteki) ve cikmaz cepteki IDLE robotlari kalici rezerve et
+        station_cells = get_station_cells(state)
+        goal_positions = set(goals.values())
         for rid in sorted(state.robots.keys()):
             robot = state.robots[rid]
-            if is_stationary_robot(robot, goals):
+            if is_stationary_robot(robot, goals) or should_reserve_idle_robot(
+                state,
+                robot,
+                goals,
+                hard_obstacles,
+                station_cells=station_cells,
+                goal_positions=goal_positions,
+            ):
                 paths[rid] = [robot.position]
                 res_table.reserve_stationary(rid, robot.position, start_t=0)
 

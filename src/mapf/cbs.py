@@ -27,12 +27,15 @@ from src.mapf.common import (
     enforce_step_safety,
     expand_kinematic_timeline,
     get_hard_obstacles,
+    get_station_cells,
     is_robot_kinematics_active,
     is_stationary_robot,
     kinematic_step_transition,
     load_mapf_yaml_section,
     plan_idle_yields,
+    should_reserve_idle_robot,
     start_heuristic,
+    start_hop_heuristic,
 )
 from src.mapf.prioritized_st_astar import (
     PrioritizedSTAStarConfig,
@@ -65,6 +68,7 @@ class Conflict:
     robot_b: str
     pos_a: Position
     pos_b: Position
+    agents: tuple[str, ...] = ()
 
 
 @dataclass
@@ -147,18 +151,19 @@ def find_all_conflicts(
         for pos, group in occ.items():
             cap = caps.get(pos, 1)
             if len(group) > cap:
-                for i in range(len(group)):
-                    for j in range(i + 1, len(group)):
-                        conflicts.append(
-                            Conflict(
-                                kind="vertex",
-                                time=t,
-                                robot_a=group[i],
-                                robot_b=group[j],
-                                pos_a=pos,
-                                pos_b=pos,
-                            )
-                        )
+                # Kapasitesi k olan hucreye m > k ajan girerse (k+1) ajandan en az biri kisitlanmalidir
+                conflict_agents = tuple(group[: cap + 1])
+                conflicts.append(
+                    Conflict(
+                        kind="vertex",
+                        time=t,
+                        robot_a=conflict_agents[0],
+                        robot_b=conflict_agents[1],
+                        pos_a=pos,
+                        pos_b=pos,
+                        agents=conflict_agents,
+                    )
+                )
 
         # 2. Kenar takas (edge/swap) catismalari (t -> t+1)
         if t + 1 < t_end:
@@ -244,6 +249,10 @@ def cbs_low_level_search(
     h0 = start_heuristic(state, start, h_map, hard_obstacles)
     if not math.isfinite(h0):
         return None
+    hop_map = distance_cache.hop_distances_to(state, goal, hard_obstacles)
+    hop0 = start_hop_heuristic(state, start, hop_map, hard_obstacles)
+    if hop0 < 0:
+        return None
 
     # Stay-at-target kurali: hedefteki tum gelecek dugum kisitlarindan sonra durulabilir
     min_goal_time = 0
@@ -252,13 +261,13 @@ def cbs_low_level_search(
             min_goal_time = c_t + 1
 
     if horizon_limit is not None:
-        effective_horizon = min(max_time_horizon, max(horizon_limit, int(h0), min_goal_time))
+        effective_horizon = min(max_time_horizon, max(horizon_limit, hop0, min_goal_time))
     else:
         effective_horizon = min(
             max_time_horizon,
-            max(int(h0) + 40, min_goal_time + 25),
+            max(hop0 + 40, min_goal_time + 25),
         )
-    if int(h0) > effective_horizon:
+    if hop0 > effective_horizon:
         return None
 
     if cat_solution is not None:
@@ -327,7 +336,8 @@ def cbs_low_level_search(
             h_nxt = h0 if nxt == start else h_map.get(nxt, math.inf)
             if not math.isfinite(h_nxt):
                 continue
-            if arr_t + int(h_nxt) > effective_horizon:
+            hop_nxt = hop0 if nxt == start else hop_map.get(nxt)
+            if hop_nxt is None or arr_t + hop_nxt > effective_horizon:
                 continue
 
             mid_cat = 0
@@ -472,9 +482,10 @@ def solve_cbs_subset(
         conflict = node.conflicts[0]
         branches: list[tuple[str, Optional[tuple[Position, int]], Optional[tuple[Position, Position, int]]]]
         if conflict.kind == "vertex":
+            branch_agents = conflict.agents if conflict.agents else (conflict.robot_a, conflict.robot_b)
             branches = [
-                (conflict.robot_a, (conflict.pos_a, conflict.time), None),
-                (conflict.robot_b, (conflict.pos_b, conflict.time), None),
+                (rid, (conflict.pos_a, conflict.time), None)
+                for rid in branch_agents
             ]
         else:
             branches = [
@@ -647,9 +658,18 @@ class ExactCBSPlanner(BasePathPlanner):
         )
         stationary_res.load_external_reservations(reservations)
 
+        station_cells = get_station_cells(state)
+        goal_positions = set(goals.values())
         for rid in sorted(state.robots.keys()):
             robot = state.robots[rid]
-            if is_stationary_robot(robot, goals):
+            if is_stationary_robot(robot, goals) or should_reserve_idle_robot(
+                state,
+                robot,
+                goals,
+                hard_obstacles,
+                station_cells=station_cells,
+                goal_positions=goal_positions,
+            ):
                 paths[rid] = [robot.position]
                 stationary_res.reserve_stationary(rid, robot.position, start_t=0)
 

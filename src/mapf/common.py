@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from heapq import heappop, heappush
 import math
@@ -211,6 +212,29 @@ def start_heuristic(
     return best
 
 
+def start_hop_heuristic(
+    state: SimulationState,
+    start: Position,
+    hop_map: Mapping[Position, int],
+    hard_obstacles: frozenset[Position],
+) -> int:
+    """Baslangic hucresinden hedefe minimum adim (hop/tick) sayisini dondurur; ulasilamazsa -1."""
+    if start in hop_map:
+        return hop_map[start]
+    if start not in hard_obstacles:
+        return -1
+    best = -1
+    for nb in state.warehouse.adjacency.get(start, {}).keys():
+        if nb in hard_obstacles or state.warehouse.cells.get(nb) == CellType.OBSTACLE:
+            continue
+        d = hop_map.get(nb)
+        if d is not None:
+            cand = 1 + d
+            if best < 0 or cand < best:
+                best = cand
+    return best
+
+
 def get_hard_obstacles(state: SimulationState) -> frozenset[Position]:
     """Dinamik tikali hucreler ve BROKEN durumdaki robot konumlarini dondurur."""
     obstacles = set(state.blocked_cells)
@@ -248,6 +272,45 @@ def is_stationary_robot(robot: RobotState, goals: Mapping[str, Position]) -> boo
     goal = goals.get(robot.robot_id)
     if goal is not None and goal == robot.position:
         return True
+    return False
+
+
+def should_reserve_idle_robot(
+    state: SimulationState,
+    robot: RobotState,
+    goals: Mapping[str, Position],
+    hard_obstacles: frozenset[Position],
+    station_cells: Optional[set[Position]] = None,
+    goal_positions: Optional[set[Position]] = None,
+) -> bool:
+    """Cikmaz cepteki veya kacis komsusu olmayan IDLE robotun ana cozucude rezerve edilmesini belirler."""
+    if robot.status != RobotStatus.IDLE or robot.robot_id in goals:
+        return False
+    pos = robot.position
+    st_cells = station_cells if station_cells is not None else get_station_cells(state)
+    g_cells = goal_positions if goal_positions is not None else set(goals.values())
+    # Istasyon veya baska robotun hedefindeki IDLE robot kenara cekilmelidir (plan_idle_yields)
+    if pos in st_cells or pos in g_cells:
+        return False
+
+    walkable_nbs = [
+        nb
+        for nb in state.get_walkable_neighbors(pos)
+        if nb not in hard_obstacles
+    ]
+    # Cikmaz cep / tek girisli gecis cebi: gelen aktif robotla kafa kafaya takas yapmadan cikamaz
+    if len(walkable_nbs) <= 1:
+        return True
+
+    # Tum yuruyebilir komsulari sabit robotlarla doluysa da yerinden cikamaz
+    stationary_positions = {
+        r.position
+        for other_id, r in state.robots.items()
+        if other_id != robot.robot_id and is_stationary_robot(r, goals)
+    }
+    if all(nb in stationary_positions for nb in walkable_nbs):
+        return True
+
     return False
 
 
@@ -341,6 +404,7 @@ class DirectedDistanceCache:
         self._rev_adj_key: Optional[tuple[int, int, frozenset[Position]]] = None
         self._rev_adj: dict[Position, list[tuple[Position, float]]] = {}
         self._dist_cache: dict[tuple[int, frozenset[Position], Position], dict[Position, float]] = {}
+        self._hop_cache: dict[tuple[int, frozenset[Position], Position], dict[Position, int]] = {}
 
     def _invalidate_token(self, token: int) -> None:
         if self._rev_adj_key is not None and self._rev_adj_key[0] == token:
@@ -349,6 +413,9 @@ class DirectedDistanceCache:
         stale_keys = [k for k in self._dist_cache if k[0] == token]
         for k in stale_keys:
             self._dist_cache.pop(k, None)
+        stale_hop_keys = [k for k in self._hop_cache if k[0] == token]
+        for k in stale_hop_keys:
+            self._hop_cache.pop(k, None)
 
     def _warehouse_token(self, warehouse: Any) -> int:
         wh_id = id(warehouse)
@@ -442,6 +509,46 @@ class DirectedDistanceCache:
 
         self._dist_cache[cache_key] = dist
         return dist
+
+    def hop_distances_to(
+        self,
+        state: SimulationState,
+        goal: Position,
+        hard_obstacles: Optional[frozenset[Position]] = None,
+    ) -> dict[Position, int]:
+        """Kenar agirliklarindan bagimsiz olarak hedefe minimum adim (hop/tick) mesafesini (reverse BFS) onbellekler."""
+        obstacles = hard_obstacles if hard_obstacles is not None else get_hard_obstacles(state)
+        wh_token = self._warehouse_token(state.warehouse)
+        cache_key = (wh_token, obstacles, goal)
+        cached = self._hop_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        if len(self._hop_cache) >= self._max_entries:
+            self._hop_cache.clear()
+
+        if (
+            goal not in state.warehouse.cells
+            or state.warehouse.cells[goal] == CellType.OBSTACLE
+            or goal in obstacles
+        ):
+            result: dict[Position, int] = {}
+            self._hop_cache[cache_key] = result
+            return result
+
+        rev_adj = self._get_reverse_adj(state, obstacles)
+        hops: dict[Position, int] = {goal: 0}
+        queue: deque[Position] = deque([goal])
+        while queue:
+            cur = queue.popleft()
+            next_hop = hops[cur] + 1
+            for prev_node, _ in rev_adj.get(cur, ()):
+                if prev_node not in hops:
+                    hops[prev_node] = next_hop
+                    queue.append(prev_node)
+
+        self._hop_cache[cache_key] = hops
+        return hops
 
     def distance(
         self,
