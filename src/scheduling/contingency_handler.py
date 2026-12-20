@@ -5,7 +5,7 @@ from src.core.models import DecisionEvent, EventCategory, OrderStatus, RobotStat
 from src.scheduling.assignment_costs import AssignmentCosts, eligible_robots
 
 
-def _admission_cost_fn(task_allocator, allocation_cost_fn):
+def _admission_cost_fn(task_allocator, allocation_cost_fn, tentative_handovers=None):
     """Tahsisci (allocator) `pair_cost` destekliyorsa onun skorunu kullanir.
 
     Somut `CoupledAllocator` sinifina `isinstance` ile bagli kalmak yerine
@@ -19,7 +19,9 @@ def _admission_cost_fn(task_allocator, allocation_cost_fn):
     def admission(robot, order, state):
         if allocation_cost_fn is not None and allocation_cost_fn(robot, order, state) == inf:
             return inf
-        return pair_cost(robot, order, state, {order.order_id: robot.robot_id})
+        tentative = dict(tentative_handovers or {})
+        tentative[order.order_id] = robot.robot_id
+        return pair_cost(robot, order, state, tentative)
 
     return admission
 
@@ -66,13 +68,19 @@ class ContingencyHandler:
         `reclaim(robot, order)`: siparisi havuza geri alan Rol 1 geri cagirisi.
         """
         events: list[DecisionEvent] = []
-        costs = AssignmentCosts(state, _admission_cost_fn(task_allocator, allocation_cost_fn))
+        tentative_handovers: dict[str, str] = {}
+        costs = AssignmentCosts(
+            state,
+            _admission_cost_fn(task_allocator, allocation_cost_fn, tentative_handovers),
+        )
         requests = self.propose(state)
         for request in sorted(requests, key=lambda item: (-state.orders[item.order_id].priority,
                                                            state.orders[item.order_id].due_time, item.order_id)):
             source, order = state.robots[request.source_robot_id], state.orders[request.order_id]
             carrying = order.status == OrderStatus.PICKED_UP
             if order.status not in (OrderStatus.ASSIGNED, OrderStatus.PICKED_UP):
+                continue
+            if source.status != RobotStatus.BROKEN and carrying and is_mid_action(source.robot_id):
                 continue
             candidates = []
             for robot in eligible_robots(state):
@@ -89,6 +97,8 @@ class ContingencyHandler:
                         score = costs(robot, order)
                         if score < inf:
                             candidates.append((incumbent.priority, score, robot.robot_id, incumbent))
+            if source.status != RobotStatus.BROKEN and not candidates:
+                continue
             reclaim(source, order)
             replacement_id, displaced_id = None, None
             if candidates:
@@ -97,10 +107,17 @@ class ContingencyHandler:
                 if displaced is not None:
                     reclaim(replacement, displaced)
                     displaced_id = displaced.order_id
+                else:
+                    if replacement.status == RobotStatus.MOVING_TO_CHARGE or replacement.target_charging_station_id:
+                        state.release_robot_from_stations(replacement_id)
+                    replacement.target_charging_station_id = None
+                    replacement.charging_target_soc = 100.0
+                    replacement.path = [replacement.position]
                 order.status = OrderStatus.ASSIGNED
                 order.assigned_robot_id = replacement_id
                 replacement.active_order_id = order.order_id
                 replacement.status = RobotStatus.MOVING_TO_PICKUP
+                tentative_handovers[order.order_id] = replacement_id
                 events.append(DecisionEvent(state.tick, EventCategory.ALLOCATION,
                                             [replacement_id, order.order_id], "Assigned reclaimed order",
                                             metadata={"strategy": "handover", "score": score,
