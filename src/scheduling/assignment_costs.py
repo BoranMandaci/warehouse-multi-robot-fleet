@@ -1,30 +1,14 @@
-from heapq import heappop, heappush
 from math import inf, isnan
 
+from src.core.graph import directed_distance, shortest_distances
 from src.core.models import CellType, OrderStatus, RobotStatus
 
-
-def _distances(state, start):
-    distances = {start: 0.0}
-    queue = [(0.0, start)]
-    while queue:
-        cost, position = heappop(queue)
-        if cost != distances[position]:
-            continue
-        for neighbor, weight in state.warehouse.adjacency.get(position, {}).items():
-            if not state.is_cell_traversable(neighbor):
-                continue
-            candidate = cost + weight
-            if candidate < distances.get(neighbor, inf):
-                distances[neighbor] = candidate
-                heappush(queue, (candidate, neighbor))
-    return distances
-
-
-def directed_distance(state, start, goal):
-    if not state.is_cell_traversable(goal):
-        return inf
-    return _distances(state, start).get(goal, inf)
+__all__ = [
+    "AssignmentCosts",
+    "directed_distance",
+    "eligible_robots",
+    "pending_orders",
+]
 
 
 def eligible_robots(state):
@@ -50,7 +34,7 @@ class AssignmentCosts:
         if not self.state.is_cell_traversable(goal):
             return inf
         if start not in self.cache:
-            self.cache[start] = _distances(self.state, start)
+            self.cache[start] = shortest_distances(self.state, start)
         return self.cache[start].get(goal, inf)
 
     def __call__(self, robot, order):

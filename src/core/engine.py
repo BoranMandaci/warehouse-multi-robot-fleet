@@ -515,7 +515,28 @@ class SimulationEngine:
 
         return events
 
+    def _reclaim_order(self, robot, order) -> None:
+        order.status = OrderStatus.PENDING
+        order.assigned_robot_id = None
+        order.reassignment_count += 1
+        self.verifier.picked_up_verified.discard(order.order_id)
+        self._active_actions.pop(robot.robot_id, None)
+        self._release_robot_from_stations(robot.robot_id)
+        robot.active_order_id = None
+        robot.load_weight = 0.0
+        robot.remaining_action_ticks = 0
+        robot.path = [robot.position]
+        if robot.status != RobotStatus.BROKEN:
+            robot.status = RobotStatus.IDLE
+
     def _apply_role3_handovers(self) -> list[DecisionEvent]:
+        return self.handover_policy.resolve(
+            self.state,
+            self.task_allocator,
+            self.allocation_cost_fn,
+            lambda rid: rid in self._active_actions,
+            self._reclaim_order,
+        )
         from src.scheduling.assignment_costs import AssignmentCosts, eligible_robots
         from src.scheduling.architecture_modes import CoupledAllocator
 
