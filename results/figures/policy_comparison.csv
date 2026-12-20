@@ -1,4 +1,4 @@
-policy,makespan,total_tardiness,energy_per_order,jain_fairness,moo_weighted_score,avg_final_soc,min_final_soc
-reactive,64.0,0.0,6.097,0.9,0.17196999999999998,58.02250000000005,21.519999999999968
-proactive,65.0,0.0,6.593,1.0,0.16343000000000002,74.21500000000006,48.5800000000001
-opportunistic,53.0,0.0,9.826,0.4808,0.25564,68.21750000000017,52.490000000000165
+policy,completed_orders,total_orders,makespan,total_tardiness,uncompleted_tardiness,energy_per_order,energy_per_order_wh,jain_fairness,moo_weighted_score,avg_final_soc,min_final_soc
+reactive,12,12,63.0,0.0,0.0,6.293,31.463,0.9,0.17243,73.67250000000006,46.76000000000006
+proactive,12,12,64.0,0.0,0.0,6.626,33.129,1.0,0.16226000000000002,73.96500000000006,48.18000000000009
+opportunistic,12,12,62.0,0.0,0.0,6.768,33.838,1.0,0.16068,73.94750000000008,65.52000000000011
