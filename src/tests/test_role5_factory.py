@@ -54,3 +54,43 @@ def test_create_strategies_compatible_with_role3_provider_contract() -> None:
     assert len(opts["maps"]) >= 4
     assert "ecbs" in opts["planners"]
     assert "cbba" in opts["allocators"]
+
+
+def test_scenario_seed_override_syncs_order_generator_seed() -> None:
+    eng1, _, _ = build_integrated_simulation(
+        DEFAULT_CONFIG_PATH, overrides={"scenario": {"seed": 11}}
+    )
+    eng2, _, _ = build_integrated_simulation(
+        DEFAULT_CONFIG_PATH, overrides={"scenario": {"seed": 99}}
+    )
+    assert eng1.order_generator.config.seed == 11
+    assert eng2.order_generator.config.seed == 99
+
+
+def test_coupled_mode_wraps_non_congestion_planner_with_estimate_assignment() -> None:
+    from simulation.factory import _CoupledEstimatorWrapper
+
+    eng, _, _ = build_integrated_simulation(
+        DEFAULT_CONFIG_PATH,
+        overrides={
+            "scenario": {"num_robots": 3, "seed": 7, "horizon_ticks": 10},
+            "mapf": {"planner": "prioritized_st_astar", "enable_deadlock_recovery": False},
+            "scheduling": {"allocator": "hungarian", "mode": "coupled"},
+        },
+    )
+    assert isinstance(eng.path_planner, _CoupledEstimatorWrapper)
+    assert callable(getattr(eng.path_planner, "estimate_assignment", None))
+    assert eng.allocation_cost_fn is None  # coupled mode uses quote_assignment directly
+
+
+def test_decoupled_mode_wires_energy_admission_cost_fn() -> None:
+    eng, _, _ = build_integrated_simulation(
+        DEFAULT_CONFIG_PATH,
+        overrides={
+            "scenario": {"num_robots": 3, "seed": 7, "horizon_ticks": 10, "initial_battery_soc": 5.0},
+            "scheduling": {"allocator": "hungarian", "mode": "decoupled"},
+            "energy": {"charging_policy": "proactive"},
+        },
+    )
+    assert eng.allocation_cost_fn is not None
+

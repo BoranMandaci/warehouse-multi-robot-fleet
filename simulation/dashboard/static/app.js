@@ -34,9 +34,19 @@
   let selectedRobotId = null;
   let logFilter = "all";
   let allEvents = [];
+  let seenEventKeys = new Set();
   let trendHistory = []; // { tick, throughput, waitPct }
   let cellSize = 32;
   let ws = null;
+
+  function escapeHtml(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
 
   // --- API Helpers ---
   async function apiGet(url) {
@@ -93,6 +103,7 @@
     if (data.warehouse && data.warehouse.cells) {
       staticMap = data.warehouse;
       allEvents = [];
+      seenEventKeys.clear();
       trendHistory = [];
       prevRobots.clear();
       resizeCanvas();
@@ -114,13 +125,21 @@
     updateSelectedRobotInfo();
 
     if (Array.isArray(data.events) && data.events.length > 0) {
+      let added = false;
       for (const ev of data.events) {
+        const key = `${ev.tick}|${ev.category}|${(ev.actors || []).join(",")}|${ev.reason}`;
+        if (seenEventKeys.has(key)) continue;
+        seenEventKeys.add(key);
         allEvents.push(ev);
+        added = true;
       }
       if (allEvents.length > 400) {
         allEvents = allEvents.slice(-400);
+        seenEventKeys = new Set(
+          allEvents.map((e) => `${e.tick}|${e.category}|${(e.actors || []).join(",")}|${e.reason}`)
+        );
       }
-      renderEventLog();
+      if (added) renderEventLog();
     } else if (data.type === "init") {
       renderEventLog();
     }
@@ -167,7 +186,7 @@
       const div = document.createElement("div");
       div.className = "fault-item";
       const target = f.robot_id || (f.blocked_cells || []).map((c) => `(${c[0]},${c[1]})`).join(",");
-      div.innerHTML = `<span><strong>${f.fault_type.toUpperCase()}</strong> ${target}</span>`;
+      div.innerHTML = `<span><strong>${escapeHtml((f.fault_type || "").toUpperCase())}</strong> ${escapeHtml(target)}</span>`;
       const btn = document.createElement("button");
       btn.className = "btn btn-xs";
       btn.textContent = "Kurtar";
@@ -189,10 +208,10 @@
       return;
     }
     box.innerHTML = `
-      <strong>${r.id}</strong> · Durum: <strong>${r.status}</strong><br/>
-      Konum: (${r.x}, ${r.y}) · Yön: ${r.orientation}<br/>
+      <strong>${escapeHtml(r.id)}</strong> · Durum: <strong>${escapeHtml(r.status)}</strong><br/>
+      Konum: (${r.x}, ${r.y}) · Yön: ${escapeHtml(r.orientation)}<br/>
       Batarya: <strong>${r.battery_soc.toFixed(1)}%</strong> · Yük: ${r.load_weight.toFixed(1)} kg<br/>
-      Aktif Sipariş: ${r.active_order_id || "-"} · Yavaşlama: ${r.is_degraded ? "EVET" : "Hayır"}
+      Aktif Sipariş: ${escapeHtml(r.active_order_id || "-")} · Yavaşlama: ${r.is_degraded ? "EVET" : "Hayır"}
     `;
   }
 
@@ -205,13 +224,14 @@
     const recent = filtered.slice(-120).reverse();
     for (const ev of recent) {
       const div = document.createElement("div");
-      div.className = `log-entry cat-${ev.category}`;
+      const safeCat = escapeHtml((ev.category || "").toLowerCase().replace(/[^a-z0-9_]/g, ""));
+      div.className = `log-entry cat-${safeCat}`;
       div.innerHTML = `
         <div class="log-meta">
-          <span>t=${ev.tick} · ${(ev.category || "").toUpperCase()}</span>
-          <span>${(ev.actors || []).join(", ")}</span>
+          <span>t=${Number(ev.tick) || 0} · ${escapeHtml((ev.category || "").toUpperCase())}</span>
+          <span>${escapeHtml((ev.actors || []).join(", "))}</span>
         </div>
-        <div>${ev.reason}</div>
+        <div>${escapeHtml(ev.reason)}</div>
       `;
       container.appendChild(div);
     }
@@ -501,6 +521,9 @@
   document.getElementById("btn-reset").onclick = () => apiPost("/api/control", { action: "reset" });
 
   document.getElementById("speed-slider").oninput = (e) => {
+    document.getElementById("speed-label").textContent = Number(e.target.value);
+  };
+  document.getElementById("speed-slider").onchange = (e) => {
     const val = Number(e.target.value);
     document.getElementById("speed-label").textContent = val;
     apiPost("/api/control", { action: "set_speed", tps: val });
