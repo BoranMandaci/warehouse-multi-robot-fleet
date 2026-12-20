@@ -11,6 +11,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import replace
 import json
+import math
 import os
 from pathlib import Path
 from random import Random
@@ -62,6 +63,7 @@ def init_db(db_path: Path) -> None:
                 throughput_per_1000 REAL,
                 total_tardiness REAL,
                 mean_tardiness REAL,
+                uncompleted_tardiness REAL,
                 wait_ratio REAL,
                 total_distance INTEGER,
                 total_energy_wh REAL,
@@ -77,6 +79,7 @@ def init_db(db_path: Path) -> None:
                 path_latency_p95_ms REAL,
                 optimality_gap_pct REAL,
                 recovery_ticks INTEGER,
+                fault_fraction REAL,
                 timeout_flag INTEGER,
                 moo_score REAL
             );
@@ -170,7 +173,7 @@ def _execute_simulation_job(job: dict[str, Any]) -> dict[str, Any]:
     fault_duration = job.get("fault_duration_ticks", 60)
     if fault_tick is not None and fault_fraction is not None:
         robot_ids = sorted(engine.state.robots.keys())
-        k_broken = max(1, int(round(len(robot_ids) * float(fault_fraction))))
+        k_broken = max(1, math.ceil(len(robot_ids) * float(fault_fraction)))
         from src.core.faults import FaultType, ScheduledFault
 
         sched_faults = [
@@ -293,6 +296,7 @@ def _execute_simulation_job(job: dict[str, Any]) -> dict[str, Any]:
         float(kpis["throughput_per_1000"]),
         float(kpis["total_tardiness"]),
         float(kpis["mean_tardiness"]),
+        float(kpis["uncompleted_tardiness"]),
         float(kpis["wait_ratio"]),
         int(kpis["total_distance"]),
         float(kpis["total_energy_wh"]),
@@ -308,6 +312,7 @@ def _execute_simulation_job(job: dict[str, Any]) -> dict[str, Any]:
         float(lat["path_planning"]["p95_ms"]),
         None,
         recovery_ticks,
+        float(fault_fraction) if fault_fraction is not None else None,
         timeout_flag,
         round(moo_score, 6),
     )
@@ -421,31 +426,33 @@ def _execute_d4_job(job: dict[str, Any]) -> dict[str, Any]:
                 round(float(res.runtime_seconds), 4),
                 num_orders if m else 0,
                 num_orders,
-                int(m.makespan) if m else 0,
-                0.0,
-                float(m.total_tardiness) if m else 0.0,
-                (float(m.total_tardiness) / num_orders) if m else 0.0,
-                0.0,
-                0,
-                0.0,
-                0.0,
-                1.0,
-                0,
-                0,
-                0,
-                round(float(res.runtime_seconds) * 1000.0, 3),
-                round(float(res.runtime_seconds) * 1000.0, 3),
-                round(float(res.runtime_seconds) * 1000.0, 3),
-                0.0,
-                0.0,
+                int(m.makespan) if m else None,
+                None,
+                float(m.total_tardiness) if m else None,
+                (float(m.total_tardiness) / num_orders) if m else None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
                 round(float(gap), 4) if gap is not None else None,
                 None,
+                None,
                 timeout_flag,
-                0.0,
+                None,
             )
         )
 
-    # 2) Online Hungarian + ECBS
+    # 2) Online Hungarian + ECBS (ayri model oldugu icin offline CP-SAT ile cross-objective gap hesaplanmaz)
     arrivals: dict[int, list[Order]] = {}
     for o in orders:
         arrivals.setdefault(o.arrival_time, []).append(replace(o))
@@ -455,12 +462,6 @@ def _execute_d4_job(job: dict[str, Any]) -> dict[str, Any]:
     wall_online = time.perf_counter() - t0
     kpis = engine.build_kpi_summary()
     lat = kpis["latency_ms"]
-    exact_mk = exact.metrics.makespan if exact.metrics is not None else None
-    online_gap = (
-        ((kpis["makespan"] - exact_mk) / exact_mk) * 100.0
-        if (exact_mk and exact_mk > 0 and kpis["completed_orders"] == num_orders)
-        else None
-    )
     run_rows.append(
         (
             f"{job['run_id']}__hungarian_ecbs",
@@ -484,6 +485,7 @@ def _execute_d4_job(job: dict[str, Any]) -> dict[str, Any]:
             float(kpis["throughput_per_1000"]),
             float(kpis["total_tardiness"]),
             float(kpis["mean_tardiness"]),
+            float(kpis["uncompleted_tardiness"]),
             float(kpis["wait_ratio"]),
             int(kpis["total_distance"]),
             float(kpis["total_energy_wh"]),
@@ -497,7 +499,8 @@ def _execute_d4_job(job: dict[str, Any]) -> dict[str, Any]:
             float(lat["max_ms"]),
             float(lat["allocation"]["p95_ms"]),
             float(lat["path_planning"]["p95_ms"]),
-            round(float(online_gap), 4) if online_gap is not None else None,
+            None,
+            None,
             None,
             0,
             float(engine.energy_manager.compute_moo_score(kpis)),
@@ -798,11 +801,17 @@ def build_jobs(
 
 def save_results_to_db(db_path: Path, batch: dict[str, Any]) -> None:
     with sqlite3.connect(db_path) as conn:
-        if batch["runs"]:
+        run_ids = [r[0] for r in batch["runs"]]
+        if run_ids:
+            # Yeniden kosumda eski alt tablo kayitlarini temizle (R5-6)
+            for rid in run_ids:
+                conn.execute("DELETE FROM metrics_timeseries WHERE run_id = ?", (rid,))
+                conn.execute("DELETE FROM orders_log WHERE run_id = ?", (rid,))
+                conn.execute("DELETE FROM decision_events WHERE run_id = ?", (rid,))
             conn.executemany(
                 """
                 INSERT OR REPLACE INTO runs VALUES (
-                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
                 )
                 """,
                 batch["runs"],
@@ -863,6 +872,7 @@ def run_experiments(
 
     t_start = time.perf_counter()
     completed = 0
+    errors: list[tuple[str, str]] = []
     if n_workers <= 1 or len(jobs) <= 1:
         for job in jobs:
             res = _run_job_dispatch(job)
@@ -880,11 +890,14 @@ def run_experiments(
                     save_results_to_db(target_db, res)
                 except Exception as exc:
                     print(f"  [HATA] {rid}: {exc}")
+                    errors.append((rid, str(exc)))
                 completed += 1
                 if completed % 10 == 0 or completed == len(jobs):
                     print(f"  Ilerleme: {completed}/{len(jobs)} ({time.perf_counter() - t_start:.1f}s)")
 
     print(f"[Experiment Engine] Tamamlandi: {completed} is, {time.perf_counter() - t_start:.1f}s")
+    if errors:
+        raise RuntimeError(f"{len(errors)} deney isi basarisiz oldu: {errors[:3]}")
     return target_db
 
 

@@ -425,6 +425,7 @@ body {
 }
 
 @media (max-width: 1180px) {
+  body { height: auto; overflow: auto; }
   .kpi-strip { grid-template-columns: repeat(4, 1fr); }
   .workspace { grid-template-columns: 1fr; }
 }

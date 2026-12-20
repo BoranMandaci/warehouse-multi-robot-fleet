@@ -7,13 +7,14 @@ tarafindan ortak kullanilir.
 from __future__ import annotations
 
 from copy import deepcopy
+import math
 from pathlib import Path
 from typing import Any, Mapping, Optional
 import yaml
 
 from src.core.engine import EngineConfig, SimulationEngine
 from src.core.faults import FaultInjector, FaultType, ScheduledFault
-from src.core.interfaces import BasePathPlanner, Paths
+from src.core.interfaces import AssignmentTravelEstimate, BasePathPlanner, Paths
 from src.core.models import (
     DecisionEvent,
     Order,
@@ -28,8 +29,10 @@ from src.energy_moo import WarehouseEnergyManager
 from src.mapf import (
     CongestionAStarConfig,
     CongestionAwareSTAStarPlanner,
+    DeadlockGuardedPlanner,
     build_path_planner,
 )
+from src.scheduling.assignment_costs import directed_distance
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG_PATH = ROOT_DIR / "simulation" / "configs" / "default_sim.yaml"
@@ -103,7 +106,7 @@ def load_yaml_config(
 
 
 class _CoupledEstimatorWrapper(BasePathPlanner):
-    """estimate_ticks saglamayan MAPF planlayicilarini Coupled mod icin uyumlu hale getirir."""
+    """CongestionAwareSTAStarPlanner disindaki MAPF planlayicilarini Coupled mod icin uyumlu hale getirir."""
 
     def __init__(self, inner: BasePathPlanner, estimator: CongestionAwareSTAStarPlanner) -> None:
         self.inner = inner
@@ -122,6 +125,19 @@ class _CoupledEstimatorWrapper(BasePathPlanner):
     ) -> float:
         return float(self._estimator.estimate_ticks(state, robot, order, tentative))
 
+    def estimate_assignment(
+        self,
+        state: SimulationState,
+        robot: RobotState,
+        order: Order,
+        tentative: Mapping[str, str],
+    ) -> AssignmentTravelEstimate:
+        est_fn = getattr(self._estimator, "estimate_assignment", None)
+        if callable(est_fn):
+            return est_fn(state, robot, order, tentative)
+        ticks = self.estimate_ticks(state, robot, order, tentative)
+        return AssignmentTravelEstimate(elapsed_ticks=ticks, routing_cost=ticks)
+
     def plan_paths(
         self,
         state: SimulationState,
@@ -129,6 +145,25 @@ class _CoupledEstimatorWrapper(BasePathPlanner):
         reservations: Optional[dict[Any, Any]] = None,
     ) -> tuple[Paths, list[DecisionEvent]]:
         return self.inner.plan_paths(state, goals, reservations=reservations)
+
+
+def _is_congestion_planner(planner: BasePathPlanner) -> bool:
+    if isinstance(planner, CongestionAwareSTAStarPlanner):
+        return True
+    if isinstance(planner, DeadlockGuardedPlanner):
+        return isinstance(planner.inner_planner, CongestionAwareSTAStarPlanner)
+    return False
+
+
+def _make_energy_admission_cost_fn(energy_manager: WarehouseEnergyManager):
+    """Decoupled modda Rol 4 enerji yeterlilik kontrolunu (can_accept_task) gorev atamaya baglar."""
+
+    def cost_fn(robot: RobotState, order: Order, state: SimulationState) -> float:
+        if not energy_manager.can_accept_task(robot, order, state):
+            return math.inf
+        return float(directed_distance(state, robot.position, order.rack_node))
+
+    return cost_fn
 
 
 def create_strategies(config: Mapping[str, Any]) -> dict[str, Any]:
@@ -144,7 +179,7 @@ def create_strategies(config: Mapping[str, Any]) -> dict[str, Any]:
 
     sched_section = config.get("scheduling") if isinstance(config, Mapping) else None
     mode = str(sched_section.get("mode", "decoupled")).lower() if isinstance(sched_section, Mapping) else "decoupled"
-    if mode == "coupled" and not callable(getattr(path_planner, "estimate_ticks", None)):
+    if mode == "coupled" and not _is_congestion_planner(path_planner):
         estimator = CongestionAwareSTAStarPlanner(CongestionAStarConfig.from_dict(mapf_section))
         path_planner = _CoupledEstimatorWrapper(path_planner, estimator)
 
@@ -207,9 +242,12 @@ def _build_order_config(raw: Mapping[str, Any], default_seed: int) -> OrderGener
     sec = raw.get("order_generator") or {}
     if not isinstance(sec, Mapping):
         sec = {}
+    profile = str(sec.get("profile", "poisson")).strip().lower()
+    if profile not in AVAILABLE_ORDER_PROFILES:
+        raise ValueError(f"Gecersiz order_generator.profile: {profile!r}")
     return OrderGeneratorConfig(
         seed=int(sec.get("seed", default_seed)),
-        profile=str(sec.get("profile", "poisson")),
+        profile=profile,
         base_rate=float(sec.get("base_rate", 0.25)),
         burst_multiplier=float(sec.get("burst_multiplier", 3.0)),
         burst_period=int(sec.get("burst_period", 100)),
@@ -271,6 +309,13 @@ def build_integrated_simulation(
     else:
         merged = deep_merge(config, overrides)
 
+    # R5-5: scenario.seed override edildiyse ve order_generator.seed ayri verilmediyse senkronize et
+    if overrides and isinstance(overrides.get("scenario"), Mapping) and "seed" in overrides["scenario"]:
+        og_ov = overrides.get("order_generator")
+        if not (isinstance(og_ov, Mapping) and "seed" in og_ov):
+            merged.setdefault("order_generator", {})
+            merged["order_generator"]["seed"] = int(overrides["scenario"]["seed"])
+
     scenario_cfg = _build_scenario_config(merged)
     resolved_map = _resolve_map_path(scenario_cfg.map_path, base_dir=base_dir)
     warehouse, stations = load_warehouse_from_yaml(resolved_map)
@@ -322,6 +367,12 @@ def build_integrated_simulation(
     elif mode != "decoupled":
         raise ValueError(f"Bilinmeyen scheduling mode: {mode!r}")
 
+    allocation_cost_fn = (
+        _make_energy_admission_cost_fn(energy_manager)
+        if mode == "decoupled"
+        else None
+    )
+
     engine = SimulationEngine(
         state=state,
         path_planner=path_planner,
@@ -330,6 +381,7 @@ def build_integrated_simulation(
         config=engine_cfg,
         order_generator=OrderGenerator(warehouse, stations, order_cfg),
         fault_injector=fault_injector,
+        allocation_cost_fn=allocation_cost_fn,
         handover_policy=handover_policy,
     )
     return engine, scenario_cfg, merged

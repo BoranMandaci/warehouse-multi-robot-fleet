@@ -71,3 +71,13 @@ def test_dashboard_rest_and_websocket_lifecycle() -> None:
         preset_res = client.post("/api/configure", json={"preset": "charging_stress"})
         assert preset_res.status_code == 200
         assert preset_res.json()["active_config"]["num_robots"] == 8
+
+        # 6. Path traversal rejection (R5-7)
+        bad_map = client.post("/api/configure", json={"map_path": "../README.md"})
+        assert bad_map.status_code == 400
+
+        # 7. Pause/set_speed should not replay previous tick events (R5-7)
+        pause_res = client.post("/api/control", json={"action": "pause"})
+        assert pause_res.status_code == 200
+        assert pause_res.json()["events"] == []
+
